@@ -703,10 +703,17 @@ requireMatch(
 );
 
 requireMatch(
-  "Bunny S3 HEIF/HEIC display variants skip Sharp",
+  "Bunny S3 HEIF/HEIC display variants convert to browser images",
   files.s3Read,
-  /isHeifImage\(\{ key, contentType: declaredType \}\)[\s\S]*sharp\(input,[\s\S]*isUnsupportedHeifDecodeError/,
-  "HEIC/HEIF originals must be returned without invoking Sharp/libvips, which cannot decode HEVC on Vercel",
+  /loadOrCreateHeifDisplayJpeg[\s\S]*webpDisplayVariant[\s\S]*downloadOriginal[\s\S]*return new Response\(original\.body/,
+  "gallery HEIC reads must become cached JPEG/WebP while ZIP downloads keep the original file",
+);
+
+requireMatch(
+  "HEIF display masters are decoded with libheif and cached as JPEG",
+  await read("lib/storage/heif-display.ts"),
+  /decodeHeic[\s\S]*getBunnyS3Object[\s\S]*putBunnyS3Object/,
+  "HEIC conversion must decode once, store a JPEG master, and reuse it on later gallery views",
 );
 
 requireMatch(

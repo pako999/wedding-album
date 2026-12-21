@@ -106,3 +106,13 @@ export function isUnsupportedHeifDecodeError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /heif|heic|compression format has not been built in/i.test(message);
 }
+
+/** JPEG master derived from a HEIC/HEIF original. Hidden from gallery listings. */
+export function heifDisplayCacheKey(originalKey: string): string | null {
+  const parts = originalKey.split("/");
+  if (parts.length < 3 || parts[0] !== "albums" || !parts[1]) return null;
+  const filename = parts[parts.length - 1] ?? "";
+  if (!filename || filename === "." || filename === "..") return null;
+  const base = filename.replace(/\.(heic|heif|jpe?g|png|webp|gif)$/i, "") || filename;
+  return `albums/${parts[1]}/.heif-display/${base}.jpg`;
+}

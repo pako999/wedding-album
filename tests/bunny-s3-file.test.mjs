@@ -7,6 +7,7 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, "..");
+const sampleHeic = readFileSync(resolve(root, "tests/fixtures/sample.heic"));
 
 function modules(overrides = {}) {
   const cache = new Map();
@@ -17,7 +18,11 @@ function modules(overrides = {}) {
     const output = {};
     cache.set(full, output);
     const source = ts.transpileModule(readFileSync(full, "utf8"), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+      },
     }).outputText;
     new Function("require", "exports", source)((name) => {
       if (name in overrides) return overrides[name];
@@ -65,13 +70,16 @@ test("HEIF helpers detect iPhone HEIC/HEIF without treating AVIF as unsupported"
   assert.equal(heif.isHeifBytes(avifBytes), false);
   assert.equal(heif.isAvifBytes(avifBytes), true);
   assert.equal(heif.isHeifBytes(jpegBytes), false);
+  assert.equal(heif.isHeifBytes(sampleHeic), true);
 
   assert.equal(heif.isHeifImage({ key: "albums/a/photo.heic" }), true);
   assert.equal(heif.isHeifImage({ contentType: "image/heif" }), true);
   assert.equal(heif.isHeifImage({ bytes: heicBytes, key: "albums/a/photo.jpg" }), true);
   assert.equal(heif.isHeifImage({ bytes: avifBytes, contentType: "image/avif" }), false);
-  assert.equal(heif.heifContentType({ key: "albums/a/photo.heif" }), "image/heif");
-  assert.equal(heif.heifContentType({ contentType: "image/heic" }), "image/heic");
+  assert.equal(
+    heif.heifDisplayCacheKey("albums/album-heif/photo.heic"),
+    "albums/album-heif/.heif-display/photo.jpg",
+  );
   assert.equal(
     heif.isUnsupportedHeifDecodeError(
       new Error("heif: Error while loading plugin: Support for this compression format has not been built in"),
@@ -81,27 +89,23 @@ test("HEIF helpers detect iPhone HEIC/HEIF without treating AVIF as unsupported"
   assert.equal(heif.isUnsupportedHeifDecodeError(new Error("Input buffer is empty")), false);
 });
 
-test("Sharp still cannot decode HEIC, which is why display variants must skip it", async () => {
+test("a real HEVC HEIC sample decodes to a browser JPEG without sending HEIC to Sharp", async () => {
   const sharp = require("sharp");
-  await assert.rejects(
-    () => sharp(heicBytes).rotate().resize({ width: 800 }).webp().toBuffer(),
-    /heif|heic|unsupported|Input buffer|corrupt|bad seek|compression format/i,
-  );
+  const { decodeHeifToJpeg } = modules()("lib/storage/heif-display.ts");
+  const jpeg = await decodeHeifToJpeg(sampleHeic);
+  const info = await sharp(jpeg).metadata();
+  assert.equal(info.format, "jpeg");
+  assert.equal(info.width, 640);
+  assert.equal(info.height, 480);
+  assert.ok(jpeg.byteLength > 100);
 });
 
-test("S3 display variants skip Sharp for HEIF/HEIC and keep WebP conversion for JPEG", async () => {
+test("S3 display variants convert HEIC to WebP, cache the JPEG master, and keep JPEG optimization", async () => {
   const sharp = require("sharp");
   const { NextRequest } = require("next/server");
   const jpeg = await sharp({
     create: { width: 1600, height: 900, channels: 3, background: "#855477" },
   }).jpeg().toBuffer();
-
-  let sharpCalls = 0;
-  const trackedSharp = (...args) => {
-    sharpCalls += 1;
-    return sharp(...args);
-  };
-  trackedSharp.default = trackedSharp;
 
   const album = {
     id: "album-heif",
@@ -111,10 +115,14 @@ test("S3 display variants skip Sharp for HEIF/HEIC and keep WebP conversion for 
   };
 
   const originals = new Map();
+  const cache = new Map();
+  let originalReads = 0;
+  let cacheWrites = 0;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const entry = originals.get(String(url));
     if (!entry) return new Response("missing", { status: 404 });
+    originalReads += 1;
     return new Response(entry.bytes, {
       status: 200,
       headers: {
@@ -126,7 +134,7 @@ test("S3 display variants skip Sharp for HEIF/HEIC and keep WebP conversion for 
 
   try {
     const load = modules({
-      sharp: { default: trackedSharp },
+      sharp,
       "@/lib/db": {
         db: {
           query: {
@@ -141,12 +149,17 @@ test("S3 display variants skip Sharp for HEIF/HEIC and keep WebP conversion for 
       "@/lib/storage/bunny-s3": {
         isBunnyS3Configured: () => true,
         createBunnyS3PresignedRead: async (key) => `https://s3.example.test/${key}`,
+        getBunnyS3Object: async (key) => cache.get(key) ?? null,
+        putBunnyS3Object: async (key, body) => {
+          cacheWrites += 1;
+          cache.set(key, Buffer.from(body));
+        },
       },
     });
     const route = load("app/api/bunny-s3-file/[...key]/route.ts");
 
     originals.set("https://s3.example.test/albums/album-heif/photo.heic", {
-      bytes: heicBytes,
+      bytes: sampleHeic,
       contentType: "image/heic",
     });
     originals.set("https://s3.example.test/albums/album-heif/photo.jpg", {
@@ -154,31 +167,60 @@ test("S3 display variants skip Sharp for HEIF/HEIC and keep WebP conversion for 
       contentType: "image/jpeg",
     });
     originals.set("https://s3.example.test/albums/album-heif/mislabeled.jpg", {
-      bytes: heicBytes,
+      bytes: sampleHeic,
       contentType: "application/octet-stream",
     });
 
     const heicResponse = await route.GET(
-      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic?width=800&quality=82"),
+      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic?width=320&quality=82"),
       { params: Promise.resolve({ key: ["albums", "album-heif", "photo.heic"] }) },
     );
     assert.equal(heicResponse.status, 200);
-    assert.equal(heicResponse.headers.get("content-type"), "image/heic");
+    assert.equal(heicResponse.headers.get("content-type"), "image/webp");
     assert.equal(
       heicResponse.headers.get("cache-control"),
       "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400",
     );
-    assert.deepEqual(Buffer.from(await heicResponse.arrayBuffer()), heicBytes);
-    assert.equal(sharpCalls, 0);
+    const heicWebp = Buffer.from(await heicResponse.arrayBuffer());
+    const heicInfo = await sharp(heicWebp).metadata();
+    assert.equal(heicInfo.format, "webp");
+    assert.equal(heicInfo.width, 320);
+    assert.equal(originalReads, 1);
+    assert.equal(cacheWrites, 1);
+    assert.equal(cache.has("albums/album-heif/.heif-display/photo.jpg"), true);
+
+    const cachedHeic = await route.GET(
+      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic?width=320&quality=82"),
+      { params: Promise.resolve({ key: ["albums", "album-heif", "photo.heic"] }) },
+    );
+    assert.equal(cachedHeic.status, 200);
+    assert.equal(cachedHeic.headers.get("content-type"), "image/webp");
+    assert.equal(originalReads, 1);
+    assert.equal(cacheWrites, 1);
+
+    const bareHeic = await route.GET(
+      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic"),
+      { params: Promise.resolve({ key: ["albums", "album-heif", "photo.heic"] }) },
+    );
+    assert.equal(bareHeic.status, 200);
+    assert.equal(bareHeic.headers.get("content-type"), "image/jpeg");
+    assert.equal((await sharp(Buffer.from(await bareHeic.arrayBuffer())).metadata()).format, "jpeg");
+
+    const download = await route.GET(
+      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic?download=1"),
+      { params: Promise.resolve({ key: ["albums", "album-heif", "photo.heic"] }) },
+    );
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get("content-type"), "image/heic");
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), sampleHeic);
 
     const mislabeled = await route.GET(
-      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/mislabeled.jpg?width=800&quality=82"),
+      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/mislabeled.jpg?width=320&quality=82"),
       { params: Promise.resolve({ key: ["albums", "album-heif", "mislabeled.jpg"] }) },
     );
     assert.equal(mislabeled.status, 200);
-    assert.equal(mislabeled.headers.get("content-type"), "image/heic");
-    assert.deepEqual(Buffer.from(await mislabeled.arrayBuffer()), heicBytes);
-    assert.equal(sharpCalls, 0);
+    assert.equal(mislabeled.headers.get("content-type"), "image/webp");
+    assert.equal((await sharp(Buffer.from(await mislabeled.arrayBuffer())).metadata()).format, "webp");
 
     const jpegResponse = await route.GET(
       new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.jpg?width=800&quality=82"),
@@ -190,16 +232,15 @@ test("S3 display variants skip Sharp for HEIF/HEIC and keep WebP conversion for 
     const info = await sharp(webp).metadata();
     assert.equal(info.format, "webp");
     assert.equal(info.width, 800);
-    assert.equal(sharpCalls, 1);
 
     album.password = "secret";
     const protectedHeic = await route.GET(
-      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic?width=800&quality=82"),
+      new NextRequest("https://www.guestcam.si/api/bunny-s3-file/albums/album-heif/photo.heic?width=320&quality=82"),
       { params: Promise.resolve({ key: ["albums", "album-heif", "photo.heic"] }) },
     );
     assert.equal(protectedHeic.status, 200);
+    assert.equal(protectedHeic.headers.get("content-type"), "image/webp");
     assert.equal(protectedHeic.headers.get("cache-control"), "private, no-store");
-    assert.equal(sharpCalls, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }

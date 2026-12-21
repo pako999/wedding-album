@@ -1,6 +1,7 @@
 import { del as deleteVercelBlob } from "@vercel/blob";
 import { deleteBunnyFile, deleteBunnyStreamVideo } from "@/lib/storage/bunny";
 import { deleteBunnyS3Object } from "@/lib/storage/bunny-s3";
+import { heifDisplayCacheKey, isHeifStorageKey } from "@/lib/storage/heif";
 import { deleteR2Object, isR2Configured } from "@/lib/storage/r2";
 import { deleteStreamVideo, isStreamConfigured } from "@/lib/storage/stream";
 
@@ -167,6 +168,12 @@ export async function deleteStoredMedia(ref: StoredMediaRef): Promise<DeletedMed
   const s3Key = bunnyS3Key(blobUrl);
   if (s3Key) {
     await deleteBunnyS3Object(s3Key);
+    const displayKey = isHeifStorageKey(s3Key) ? heifDisplayCacheKey(s3Key) : null;
+    if (displayKey) {
+      await deleteBunnyS3Object(displayKey).catch((error) => {
+        console.warn("[delete-media] HEIF display cache cleanup failed", error);
+      });
+    }
     return "bunny-s3";
   }
 

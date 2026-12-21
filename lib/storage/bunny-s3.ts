@@ -121,3 +121,44 @@ export async function deleteBunnyS3Object(key: string): Promise<void> {
   if (!validObjectKey(key)) throw new Error("Invalid Bunny S3 object key");
   await getClient().send(new DeleteObjectCommand({ Bucket: s3Bucket(), Key: key }));
 }
+
+function isMissingObject(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = "name" in error ? String(error.name) : "";
+  const status = "$metadata" in error
+    ? Number((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode)
+    : 0;
+  return name === "NoSuchKey" || name === "NotFound" || status === 404;
+}
+
+export async function getBunnyS3Object(key: string): Promise<Buffer | null> {
+  if (!isBunnyS3Configured()) throw new Error("Bunny S3 direct reads are not configured");
+  if (!validObjectKey(key)) throw new Error("Invalid Bunny S3 object key");
+  try {
+    const output = await getClient().send(new GetObjectCommand({
+      Bucket: s3Bucket(),
+      Key: key,
+    }));
+    if (!output.Body) return null;
+    return Buffer.from(await output.Body.transformToByteArray());
+  } catch (error) {
+    if (isMissingObject(error)) return null;
+    throw error;
+  }
+}
+
+export async function putBunnyS3Object(
+  key: string,
+  body: Buffer,
+  contentType: string,
+): Promise<void> {
+  if (!isBunnyS3Configured()) throw new Error("Bunny S3 writes are not configured");
+  if (!validObjectKey(key)) throw new Error("Invalid Bunny S3 object key");
+  await getClient().send(new PutObjectCommand({
+    Bucket: s3Bucket(),
+    Key: key,
+    Body: body,
+    ContentType: contentType,
+    ContentLength: body.byteLength,
+  }));
+}

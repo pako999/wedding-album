@@ -13,6 +13,8 @@ import { and, eq } from "drizzle-orm";
 import { isBunnyStorageConfigured } from "@/lib/storage/bunny";
 import { checkAlbumOwnership } from "@/lib/album-ownership";
 import { deleteStoredMedia } from "@/lib/storage/delete-media";
+import { isHeifImage } from "@/lib/storage/heif";
+import { decodeHeifToJpeg } from "@/lib/storage/heif-display";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +43,11 @@ function isDedicatedCover(url: string | null, albumId: string) {
 async function optimizeAndStoreCover(album: Album, source: ArrayBuffer) {
   let optimized: { data: Buffer; info: sharp.OutputInfo };
   try {
-    optimized = await sharp(Buffer.from(source), { limitInputPixels: 100_000_000 })
+    let input = Buffer.from(source);
+    if (isHeifImage({ bytes: input })) {
+      input = Buffer.from(await decodeHeifToJpeg(input));
+    }
+    optimized = await sharp(input, { limitInputPixels: 100_000_000 })
       .rotate()
       .resize({
         width: COVER_MAX_WIDTH,
