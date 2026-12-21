@@ -9,6 +9,11 @@ import {
   createBunnyS3PresignedRead,
   isBunnyS3Configured,
 } from "@/lib/storage/bunny-s3";
+import {
+  heifContentType,
+  isHeifImage,
+  isUnsupportedHeifDecodeError,
+} from "@/lib/storage/heif";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,34 +49,89 @@ function optimizerUrl(
   return target;
 }
 
+function displayCacheControl(publicCache: boolean): string {
+  return publicCache
+    ? "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400"
+    : "private, no-store";
+}
+
+function originalDisplayResponse(
+  body: BodyInit,
+  contentType: string,
+  publicCache: boolean,
+  contentLength?: string | null,
+): NextResponse {
+  const headers = new Headers();
+  headers.set("Cache-Control", displayCacheControl(publicCache));
+  headers.set("Content-Type", contentType);
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("X-Content-Type-Options", "nosniff");
+  if (contentLength) headers.set("Content-Length", contentLength);
+  return new NextResponse(body, { status: 200, headers });
+}
+
 async function privateDisplayVariant(
   source: string,
   width: number,
   quality: number,
   publicCache = false,
+  key = "",
 ): Promise<NextResponse> {
   const original = await fetch(source, { cache: "no-store" });
   if (!original.ok) {
     throw new Error(`Private S3 read failed (${original.status})`);
   }
 
-  const input = Buffer.from(await original.arrayBuffer());
-  const output = await sharp(input, { animated: true, failOn: "none" })
-    .rotate()
-    .resize({ width, withoutEnlargement: true })
-    .webp({ quality })
-    .toBuffer();
+  const declaredType = original.headers.get("content-type");
+  // Skip Sharp entirely for HEIF/HEIC. Vercel's Sharp build cannot decode
+  // HEVC, and a failed decode still burns Fluid CPU/memory on every retry.
+  if (isHeifImage({ key, contentType: declaredType }) && original.body) {
+    return originalDisplayResponse(
+      original.body,
+      heifContentType({ key, contentType: declaredType }),
+      publicCache,
+      original.headers.get("content-length"),
+    );
+  }
 
-  return new NextResponse(new Uint8Array(output), {
-    headers: {
-      "Cache-Control": publicCache
-        ? "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400"
-        : "private, no-store",
-      "Content-Type": "image/webp",
-      "Content-Length": String(output.byteLength),
-      "Referrer-Policy": "no-referrer",
-    },
-  });
+  const input = Buffer.from(await original.arrayBuffer());
+  if (isHeifImage({ key, contentType: declaredType, bytes: input })) {
+    return originalDisplayResponse(
+      new Uint8Array(input),
+      heifContentType({ key, contentType: declaredType }),
+      publicCache,
+      String(input.byteLength),
+    );
+  }
+
+  try {
+    const output = await sharp(input, { animated: true, failOn: "none" })
+      .rotate()
+      .resize({ width, withoutEnlargement: true })
+      .webp({ quality })
+      .toBuffer();
+
+    return new NextResponse(new Uint8Array(output), {
+      headers: {
+        "Cache-Control": publicCache
+          ? "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400"
+          : "private, no-store",
+        "Content-Type": "image/webp",
+        "Content-Length": String(output.byteLength),
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  } catch (error) {
+    if (isUnsupportedHeifDecodeError(error) || isHeifImage({ bytes: input })) {
+      return originalDisplayResponse(
+        new Uint8Array(input),
+        heifContentType({ key, contentType: declaredType }),
+        publicCache,
+        String(input.byteLength),
+      );
+    }
+    throw error;
+  }
 }
 
 function validKey(key: string): boolean {
@@ -199,7 +259,7 @@ export async function GET(
     const signed = await createBunnyS3PresignedRead(key, 300);
     if (width !== null) {
       return await privateDisplayVariant(
-        signed, width, quality, album.isPublished && !album.password,
+        signed, width, quality, album.isPublished && !album.password, key,
       );
     }
     const response = NextResponse.redirect(signed, 307);

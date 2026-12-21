@@ -703,6 +703,13 @@ requireMatch(
 );
 
 requireMatch(
+  "Bunny S3 HEIF/HEIC display variants skip Sharp",
+  files.s3Read,
+  /isHeifImage\(\{ key, contentType: declaredType \}\)[\s\S]*sharp\(input,[\s\S]*isUnsupportedHeifDecodeError/,
+  "HEIC/HEIF originals must be returned without invoking Sharp/libvips, which cannot decode HEVC on Vercel",
+);
+
+requireMatch(
   "Next image optimizer accepts every album variant",
   files.nextConfig,
   /deviceSizes:\s*\[320,[\s\S]*2048, 2400, 3840\][\s\S]*qualities:\s*\[30, 75, 78, 80, 82, 90\]/,
