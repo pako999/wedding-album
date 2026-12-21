@@ -9,6 +9,12 @@ import {
   createBunnyS3PresignedRead,
   isBunnyS3Configured,
 } from "@/lib/storage/bunny-s3";
+import {
+  isHeifImage,
+  isHeifStorageKey,
+  isUnsupportedHeifDecodeError,
+} from "@/lib/storage/heif";
+import { loadOrCreateHeifDisplayJpeg } from "@/lib/storage/heif-display";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,18 +50,59 @@ function optimizerUrl(
   return target;
 }
 
-async function privateDisplayVariant(
-  source: string,
-  width: number,
-  quality: number,
-  publicCache = false,
-): Promise<NextResponse> {
+function displayCacheControl(publicCache: boolean): string {
+  return publicCache
+    ? "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400"
+    : "private, no-store";
+}
+
+function imageResponse(
+  body: Buffer,
+  contentType: string,
+  publicCache: boolean,
+): NextResponse {
+  return new NextResponse(new Uint8Array(body), {
+    headers: {
+      "Cache-Control": displayCacheControl(publicCache),
+      "Content-Type": contentType,
+      "Content-Length": String(body.byteLength),
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+async function readOriginalBuffer(source: string): Promise<{
+  bytes: Buffer;
+  contentType: string | null;
+}> {
   const original = await fetch(source, { cache: "no-store" });
   if (!original.ok) {
     throw new Error(`Private S3 read failed (${original.status})`);
   }
+  return {
+    bytes: Buffer.from(await original.arrayBuffer()),
+    contentType: original.headers.get("content-type"),
+  };
+}
 
-  const input = Buffer.from(await original.arrayBuffer());
+async function heifDisplayJpeg(
+  source: string,
+  key: string,
+  existing?: Buffer,
+): Promise<Buffer> {
+  return loadOrCreateHeifDisplayJpeg(key, async () => {
+    if (existing) return existing;
+    return (await readOriginalBuffer(source)).bytes;
+  });
+}
+
+async function webpDisplayVariant(
+  input: Buffer,
+  width: number,
+  quality: number,
+  publicCache: boolean,
+): Promise<NextResponse> {
   const output = await sharp(input, { animated: true, failOn: "none" })
     .rotate()
     .resize({ width, withoutEnlargement: true })
@@ -72,6 +119,46 @@ async function privateDisplayVariant(
       "Referrer-Policy": "no-referrer",
     },
   });
+}
+
+async function privateDisplayVariant(
+  source: string,
+  width: number,
+  quality: number,
+  publicCache = false,
+  key = "",
+): Promise<NextResponse> {
+  // Vercel Sharp cannot decode HEVC. Convert HEIC/HEIF with libheif WASM,
+  // cache a JPEG master in S3, then resize that JPEG to WebP.
+  if (isHeifStorageKey(key)) {
+    const jpeg = await heifDisplayJpeg(source, key);
+    return webpDisplayVariant(jpeg, width, quality, publicCache);
+  }
+
+  const original = await readOriginalBuffer(source);
+  if (isHeifImage({ key, contentType: original.contentType, bytes: original.bytes })) {
+    const jpeg = await heifDisplayJpeg(source, key, original.bytes);
+    return webpDisplayVariant(jpeg, width, quality, publicCache);
+  }
+
+  try {
+    return await webpDisplayVariant(original.bytes, width, quality, publicCache);
+  } catch (error) {
+    if (isUnsupportedHeifDecodeError(error) || isHeifImage({ bytes: original.bytes })) {
+      const jpeg = await heifDisplayJpeg(source, key, original.bytes);
+      return webpDisplayVariant(jpeg, width, quality, publicCache);
+    }
+    throw error;
+  }
+}
+
+async function heifBrowserDisplay(
+  source: string,
+  key: string,
+  publicCache: boolean,
+): Promise<NextResponse> {
+  const jpeg = await heifDisplayJpeg(source, key);
+  return imageResponse(jpeg, "image/jpeg", publicCache);
 }
 
 function validKey(key: string): boolean {
@@ -181,7 +268,8 @@ export async function GET(
     // image source until the Bunny pull zone is repaired and explicitly enabled.
     // This avoids broken photos without changing gallery data or original files.
     const usePublicCdn = process.env.BUNNY_S3_PUBLIC_CDN_ENABLED === "true";
-    if (usePublicCdn && s3Cdn && album.isPublished && !album.password) {
+    const heifOriginal = isHeifStorageKey(key);
+    if (usePublicCdn && s3Cdn && album.isPublished && !album.password && !heifOriginal) {
       const target = new URL(`${s3Cdn}/${key}`);
       // Bunny's pull-zone Image Optimizer is optional and is not enabled on
       // every zone. Route display variants through Next's optimizer so the
@@ -197,10 +285,16 @@ export async function GET(
     // When the public CDN is disabled, serve cacheable photo variants from
     // the original signed S3 object; protected media remains non-cacheable.
     const signed = await createBunnyS3PresignedRead(key, 300);
+    const publicCache = album.isPublished && !album.password;
     if (width !== null) {
       return await privateDisplayVariant(
-        signed, width, quality, album.isPublished && !album.password,
+        signed, width, quality, publicCache, key,
       );
+    }
+    // Chrome, Firefox and Android cannot render raw HEIC. Convert those
+    // display reads to JPEG while ZIP downloads keep the untouched original.
+    if (heifOriginal) {
+      return await heifBrowserDisplay(signed, key, publicCache);
     }
     const response = NextResponse.redirect(signed, 307);
     response.headers.set("Cache-Control", "private, no-store");

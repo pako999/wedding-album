@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { bingoUploadContext } from "@/lib/wedding/server";
 import { weddingBingoSubmissions } from "@/lib/wedding/schema";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { albums, photos, moments } from "@/lib/db/schema";
 import { eq, and, ne, sql } from "drizzle-orm";
@@ -10,6 +10,8 @@ import { bunnyStreamThumbnailUrl, bunnyStreamIframeUrl } from "@/lib/storage/bun
 import { hasAlbumRequestAccess } from "@/lib/album-request-access";
 import { getAlbumFlags } from "@/lib/album-flags";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { isHeifContentType, isHeifStorageKey } from "@/lib/storage/heif";
+import { warmHeifDisplayCache } from "@/lib/storage/heif-display";
 
 export const runtime = "nodejs";
 
@@ -293,6 +295,22 @@ export async function POST(
         albumSlug: slug,
         photoCount: reserved[0]?.photoCount ?? album.photoCount + 1,
       }).catch(console.error);
+    }
+
+    // Keep the uploaded HEIC original for ZIP downloads, but prebuild the
+    // browser JPEG so the first gallery view does not decode on the request.
+    if (
+      blobUrl?.startsWith("/api/bunny-s3-file/") &&
+      (isHeifContentType(mimeType) || isHeifStorageKey(blobUrl))
+    ) {
+      const key = decodeURIComponent(blobUrl.slice("/api/bunny-s3-file/".length)).split("?")[0] ?? "";
+      if (key) {
+        after(() => {
+          warmHeifDisplayCache(key).catch((error) => {
+            console.warn("[save-upload] HEIF display cache warm failed", error);
+          });
+        });
+      }
     }
 
     return NextResponse.json({ success: true, photoId: photo.id, status });

@@ -703,6 +703,20 @@ requireMatch(
 );
 
 requireMatch(
+  "Bunny S3 HEIF/HEIC display variants convert to browser images",
+  files.s3Read,
+  /loadOrCreateHeifDisplayJpeg[\s\S]*webpDisplayVariant[\s\S]*downloadOriginal[\s\S]*return new Response\(original\.body/,
+  "gallery HEIC reads must become cached JPEG/WebP while ZIP downloads keep the original file",
+);
+
+requireMatch(
+  "HEIF display masters are decoded with libheif and cached as JPEG",
+  await read("lib/storage/heif-display.ts"),
+  /decodeHeic[\s\S]*getBunnyS3Object[\s\S]*putBunnyS3Object/,
+  "HEIC conversion must decode once, store a JPEG master, and reuse it on later gallery views",
+);
+
+requireMatch(
   "Next image optimizer accepts every album variant",
   files.nextConfig,
   /deviceSizes:\s*\[320,[\s\S]*2048, 2400, 3840\][\s\S]*qualities:\s*\[30, 75, 78, 80, 82, 90\]/,
