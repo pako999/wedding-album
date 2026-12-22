@@ -335,6 +335,7 @@ export const photos = pgTable(
   (t) => [
     index("photos_album_idx").on(t.albumId),
     index("photos_status_idx").on(t.albumId, t.status),
+    index("photos_album_status_sort_idx").on(t.albumId, t.status, t.sortOrder),
   ]
 );
 
@@ -417,6 +418,7 @@ export const filmClips = pgTable(
     index("film_clips_gen_idx").on(t.generationId),
     index("film_clips_fal_idx").on(t.falRequestId),
     index("film_clips_status_idx").on(t.status),
+    index("film_clips_album_idx").on(t.albumId),
   ]
 );
 

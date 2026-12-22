@@ -1,7 +1,7 @@
 /**
  * GET /api/cron/guest-email-d3
  *
- * Vercel Cron — runs daily at 09:00 UTC.
+ * Invoked by the daily /api/cron/daily batch, and kept here for a manual run.
  * Finds guest_emails rows captured >= 3 days ago that haven't received the
  * D3 nudge yet, aren't unsubscribed, and whose parent album still exists
  * with at least 1 photo. Sends a transactional "the gallery has N photos"
