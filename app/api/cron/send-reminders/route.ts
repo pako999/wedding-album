@@ -1,10 +1,10 @@
 /**
  * GET /api/cron/send-reminders
  *
- * Vercel Cron Job — runs hourly. These guest reminders are intentionally
- * tolerant of a short delay; hourly delivery lets Neon suspend between jobs.
- * Finds upload reminders whose sendAt has passed and that haven't been sent,
- * emails each guest a reminder to upload their photos, then marks them sent.
+ * Invoked by the daily /api/cron/daily batch, and kept here for a manual run.
+ * Finds every unsent upload reminder whose sendAt has already passed
+ * (`send_at <= now`), including overdue rows, emails each guest, then marks
+ * them sent. Delay 0 is delivered immediately on the guest request path.
  *
  * Protected with CRON_SECRET env var (set in Vercel dashboard).
  * Vercel automatically sends `Authorization: Bearer <CRON_SECRET>` on cron calls.

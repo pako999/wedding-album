@@ -1,7 +1,7 @@
 /**
  * GET /api/cron/expire-albums
  *
- * Vercel Cron Job — runs daily at 03:00 UTC.
+ * Invoked by the daily /api/cron/daily batch, and kept here for a manual run.
  * Finds albums whose expiresAt has passed and removes their external media.
  * A photos-table row is deleted only after its physical object was successfully
  * deleted (or confirmed already gone) so failed cleanup remains retryable.

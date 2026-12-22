@@ -1,7 +1,7 @@
 /**
  * GET /api/cron/guest-email-d21
  *
- * Vercel Cron — runs daily at 09:10 UTC.
+ * Invoked by the daily /api/cron/daily batch, and kept here for a manual run.
  * Finds guest_emails rows captured >= 21 days ago that:
  *   • have marketing_consent = true (this is a marketing email, GDPR),
  *   • have not received the D21 email yet,

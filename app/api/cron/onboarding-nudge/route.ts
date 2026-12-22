@@ -1,7 +1,7 @@
 /**
  * GET /api/cron/onboarding-nudge
  *
- * Vercel Cron — runs daily at 09:00 UTC.
+ * Invoked by the daily /api/cron/daily batch, and kept here for a manual run.
  * Finds Clerk users who registered >= 7 days ago, have NOT created any
  * album, and have NOT already been nudged. Sends one multilingual
  * "want help creating your first gallery?" email and records the send

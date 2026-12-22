@@ -123,6 +123,8 @@ const files = {
   eventOfferEmail: await read("lib/email/event-upgrade-reminder.ts"),
   eventOfferLog: await read("lib/event-upgrade-reminder-log.ts"),
   lifecycleCron: await read("app/api/cron/lifecycle-emails/route.ts"),
+  dailyCron: await read("app/api/cron/daily/route.ts"),
+  sendRemindersCron: await read("app/api/cron/send-reminders/route.ts"),
   lifecycleEmail: await read("lib/email/lifecycle-reminders.ts"),
   lifecycleLog: await read("lib/lifecycle-email-log.ts"),
   vercelConfig: await read("vercel.json"),
@@ -221,8 +223,8 @@ requireMatch(
 
 requireMatch(
   "owner lifecycle email flow covers D15, event countdowns, post-event and expiry",
-  `${files.lifecycleCron}\n${files.vercelConfig}`,
-  /SALES_DELAY_DAYS\s*=\s*15[\s\S]*EVENT_REMINDER_DAYS\s*=\s*\[7, 3, 1\][\s\S]*post-event-d1[\s\S]*expiry-d7[\s\S]*\/api\/cron\/lifecycle-emails/,
+  `${files.lifecycleCron}\n${files.dailyCron}\n${files.vercelConfig}`,
+  /SALES_DELAY_DAYS\s*=\s*15[\s\S]*EVENT_REMINDER_DAYS\s*=\s*\[7, 3, 1\][\s\S]*post-event-d1[\s\S]*expiry-d7[\s\S]*lifecycle-emails[\s\S]*\/api\/cron\/daily/,
   "all requested lifecycle reminders must be scheduled in one daily job",
 );
 
@@ -269,10 +271,31 @@ requireAbsent(
 );
 
 requireMatch(
-  "guest upload reminders use an hourly database wake-up",
+  "scheduled maintenance wakes Neon once a day",
   files.vercelConfig,
-  /\/api\/cron\/send-reminders[\s\S]*"schedule":\s*"0 \* \* \* \*"/,
-  "reminder delivery can tolerate an hourly window and should allow Neon to suspend",
+  /"crons":\s*\[\s*\{\s*"path":\s*"\/api\/cron\/daily",\s*"schedule":\s*"0 8 \* \* \*"\s*\}\s*\]/,
+  "expire, reminder, affiliate and email jobs must share one daily cron instead of hourly wake-ups",
+);
+
+requireAbsent(
+  "hourly reminder cron no longer keeps Neon awake",
+  files.vercelConfig,
+  /"schedule":\s*"0 \* \* \* \*"/,
+  "send-reminders must not stay on an hourly Vercel schedule",
+);
+
+requireMatch(
+  "daily cron isolates each sub-job and still drains overdue reminders",
+  `${files.dailyCron}\n${files.sendRemindersCron}`,
+  /expire-albums[\s\S]*send-reminders[\s\S]*affiliate-lock[\s\S]*onboarding-nudge[\s\S]*guest-email-d3[\s\S]*guest-email-d21[\s\S]*event-upgrade-reminder[\s\S]*lifecycle-emails[\s\S]*catch \(err\)[\s\S]*sendAt\} <= \$\{now\}/,
+  "one failing sub-job must not block the others, and due reminders must still be selected with send_at <= now",
+);
+
+requireMatch(
+  "hot album photo and film lookups have matching indexes",
+  `${files.dbSchema}\n${files.dbMigrations}`,
+  /albums_owner_idx[\s\S]*photos_album_status_sort_idx[\s\S]*t\.albumId, t\.status, t\.sortOrder[\s\S]*film_clips_album_idx[\s\S]*CREATE INDEX IF NOT EXISTS albums_owner_idx ON albums \(owner_clerk_id\)[\s\S]*CREATE INDEX IF NOT EXISTS photos_album_status_sort_idx ON photos \(album_id, status, sort_order\)[\s\S]*CREATE INDEX IF NOT EXISTS film_clips_album_idx ON film_clips \(album_id\)/,
+  "gallery, film-clip and owner lookups must not sequential-scan photos, film_clips or albums",
 );
 
 requireMatch(

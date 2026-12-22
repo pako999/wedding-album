@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
  * affiliate's pending balance into their available (payable) balance.
  *
  * Authenticated via the standard Vercel cron Bearer token (CRON_SECRET).
- * Schedule this in vercel.json with `0 8 * * *` (08:00 UTC daily).
+ * Invoked by the daily /api/cron/daily batch, and kept here for a manual run.
  */
 export async function GET(req: NextRequest) {
   // Fail closed: in any environment where CRON_SECRET is missing, refuse

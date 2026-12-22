@@ -121,6 +121,7 @@ export async function runMigrations() {
   await run("albums.card_subtitle",     (q) => q`ALTER TABLE albums ADD COLUMN IF NOT EXISTS card_subtitle TEXT`);
   await run("albums.card_cta",          (q) => q`ALTER TABLE albums ADD COLUMN IF NOT EXISTS card_cta TEXT`);
   await run("albums event offer idx",   (q) => q`CREATE INDEX IF NOT EXISTS albums_event_offer_due_idx ON albums (plan, wedding_date)`);
+  await run("albums owner idx",         (q) => q`CREATE INDEX IF NOT EXISTS albums_owner_idx ON albums (owner_clerk_id)`);
 
   // ── Photos ────────────────────────────────────────────────────────────────
   await run("create photos", (q) => q`
@@ -146,6 +147,9 @@ export async function runMigrations() {
   `);
   await run("photos.cf_stream_video_id", (q) => q`ALTER TABLE photos ADD COLUMN IF NOT EXISTS cf_stream_video_id TEXT`);
   await run("photos.moment_id",          (q) => q`ALTER TABLE photos ADD COLUMN IF NOT EXISTS moment_id TEXT`);
+  await run("photos album idx",          (q) => q`CREATE INDEX IF NOT EXISTS photos_album_idx ON photos (album_id)`);
+  await run("photos status idx",         (q) => q`CREATE INDEX IF NOT EXISTS photos_status_idx ON photos (album_id, status)`);
+  await run("photos gallery idx",        (q) => q`CREATE INDEX IF NOT EXISTS photos_album_status_sort_idx ON photos (album_id, status, sort_order)`);
 
   // ── Moments ───────────────────────────────────────────────────────────────
   await run("create moments", (q) => q`
@@ -237,6 +241,7 @@ export async function runMigrations() {
   await run("film_clips gen idx", (q) => q`CREATE INDEX IF NOT EXISTS film_clips_gen_idx ON film_clips (generation_id)`);
   await run("film_clips fal idx", (q) => q`CREATE INDEX IF NOT EXISTS film_clips_fal_idx ON film_clips (fal_request_id)`);
   await run("film_clips status idx", (q) => q`CREATE INDEX IF NOT EXISTS film_clips_status_idx ON film_clips (status)`);
+  await run("film_clips album idx", (q) => q`CREATE INDEX IF NOT EXISTS film_clips_album_idx ON film_clips (album_id)`);
 
   // ── Upload reminders ──────────────────────────────────────────────────────
   await run("create upload_reminders", (q) => q`
