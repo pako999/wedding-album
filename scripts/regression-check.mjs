@@ -250,6 +250,13 @@ requireMatch(
   "webhook retries and the return page must not add a second year or change the package",
 );
 
+requireMatch(
+  "email links to a gallery page survive sign-in",
+  `${files.dashboardLayout}\n${await read("lib/urls.ts")}`,
+  /sign-in\?redirect_url=[\s\S]*upgrade\|extend/,
+  "a signed-out customer must land on the extension page, not the dashboard home",
+);
+
 requireAbsent(
   "storage extension checkout leaves the plan payment reference alone",
   await read("app/api/albums/[slug]/extend/route.ts"),

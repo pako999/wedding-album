@@ -395,6 +395,7 @@ export default clerkMiddleware(
   const requestHeaders = new Headers(req.headers);
   const resolvedPathname = customAlbumSlug ? `/${customAlbumSlug}` : effectivePathname;
   requestHeaders.set("x-pathname", resolvedPathname);
+  requestHeaders.set("x-search", req.nextUrl.search);
   // Trusted locale signal for the root layout and Clerk. Never rely only on
   // Referer: it is commonly stripped when a link opens in a new tab.
   requestHeaders.delete("x-guestcam-lang");

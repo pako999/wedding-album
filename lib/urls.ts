@@ -98,8 +98,9 @@ export function safeAccountReturnPath(input: unknown): string {
   if (target.pathname === "/admin") return "/admin";
 
   const isNewAlbum = target.pathname === "/dashboard/new";
-  const isUpgrade = /^\/dashboard\/[a-z0-9-]{1,80}\/upgrade$/.test(target.pathname);
-  if (!isNewAlbum && !isUpgrade) return "/dashboard";
+  // A gallery itself, or its upgrade / storage-extension page.
+  const isGallery = /^\/dashboard\/[a-z0-9-]{1,80}(\/(upgrade|extend))?$/.test(target.pathname);
+  if (!isNewAlbum && !isGallery) return "/dashboard";
 
   const safe = new URLSearchParams();
   const plan = target.searchParams.get("plan");
@@ -108,7 +109,7 @@ export function safeAccountReturnPath(input: unknown): string {
   const lang = target.searchParams.get("lang");
   if (lang && SUPPORTED_LOCALES.has(lang)) safe.set("lang", lang);
 
-  if (isUpgrade) {
+  if (target.pathname.endsWith("/upgrade")) {
     const discount = target.searchParams.get("discount");
     if (discount && /^[a-zA-Z0-9_-]{1,64}$/.test(discount)) safe.set("discount", discount);
   }

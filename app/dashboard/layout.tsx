@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { HideCookiebot } from "@/components/HideCookiebot";
@@ -23,7 +24,13 @@ export const metadata: Metadata = {
  */
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { userId } = await auth();
-  if (!userId) redirect("/sign-in");
+  if (!userId) {
+    // Links in emails open a specific gallery page. Carry it through sign-in;
+    // the sign-in page only accepts the paths safeAccountReturnPath allows.
+    const h = await headers();
+    const path = h.get("x-pathname") ?? "/dashboard";
+    redirect(`/sign-in?redirect_url=${encodeURIComponent(path + (h.get("x-search") ?? ""))}`);
+  }
 
   return (
     <div className="gc-admin-ui min-h-screen">
