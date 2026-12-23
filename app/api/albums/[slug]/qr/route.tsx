@@ -7,9 +7,12 @@ import QRCode from "qrcode";
 import { db } from "@/lib/db";
 import { albums } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { auth } from "@clerk/nextjs/server";
 
 export const runtime = "nodejs";
+
+/** The encoded link changes when the wedding suite is toggled and the card
+ *  text is editable, so a day-old cached copy could be printed by mistake. */
+const QR_CACHE_CONTROL = "private, no-cache";
 
 /** Per-event default headline/subtitle for the designed card. */
 function cardDefaults(eventType: string): { headline: string; subtitle: string } {
@@ -50,6 +53,16 @@ async function renderDesignedCard(opts: {
     }),
   ]);
 
+  // The card has a fixed height, so long names/custom text must get smaller
+  // (and, when everything is long, the QR too) or the lines overlap.
+  const link = opts.albumUrl.replace(/^https?:\/\//, "");
+  const nameLen = opts.coupleName.length;
+  const nameSize = nameLen > 75 ? 34 : nameLen > 40 ? 44 : 58;
+  const headlineSize = opts.headline.length > 60 ? 24 : 38;
+  const subtitleSize = opts.subtitle.length > 100 ? 18 : 26;
+  const linkSize = link.length > 55 ? 16 : 24;
+  const qrSize = nameLen + opts.headline.length + opts.subtitle.length > 200 ? 360 : 460;
+
   return new ImageResponse(
     (
       <div
@@ -80,19 +93,20 @@ async function renderDesignedCard(opts: {
           <div style={{ display: "flex", fontSize: 30, fontWeight: 700, letterSpacing: 6, color: "#C9820A" }}>
             GUESTCAM
           </div>
-          <div style={{ display: "flex", marginTop: 46, fontSize: 58, fontWeight: 700, color: "#0F1729", textAlign: "center" }}>
+          <div style={{ display: "flex", flexShrink: 0, marginTop: 46, fontSize: nameSize, fontWeight: 700, color: "#0F1729", textAlign: "center", maxWidth: 740 }}>
             {opts.coupleName}
           </div>
-          <div style={{ display: "flex", marginTop: 26, fontSize: 38, fontWeight: 700, color: "#0F1729", textAlign: "center" }}>
+          <div style={{ display: "flex", flexShrink: 0, marginTop: 26, fontSize: headlineSize, fontWeight: 700, color: "#0F1729", textAlign: "center", maxWidth: 720 }}>
             {opts.headline}
           </div>
-          <div style={{ display: "flex", marginTop: 20, fontSize: 26, color: "#64748B", textAlign: "center", maxWidth: 700 }}>
+          <div style={{ display: "flex", flexShrink: 0, marginTop: 20, fontSize: subtitleSize, color: "#64748B", textAlign: "center", maxWidth: 700 }}>
             {opts.subtitle}
           </div>
 
           <div
             style={{
               display: "flex",
+              flexShrink: 0,
               marginTop: 44,
               padding: 24,
               backgroundColor: "#FFFFFF",
@@ -101,14 +115,14 @@ async function renderDesignedCard(opts: {
             }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrPng} width={460} height={460} alt="" />
+            <img src={qrPng} width={qrSize} height={qrSize} alt="" />
           </div>
 
           <div style={{ display: "flex", marginTop: 56, fontSize: 26, fontWeight: 700, letterSpacing: 3, color: "#C9820A" }}>
             SKENIRAJ · NALOŽI · DELI
           </div>
-          <div style={{ display: "flex", marginTop: 18, fontSize: 24, color: "#94A3B8" }}>
-            {opts.albumUrl.replace(/^https?:\/\//, "")}
+          <div style={{ display: "flex", marginTop: 18, fontSize: linkSize, color: "#94A3B8" }}>
+            {link}
           </div>
         </div>
       </div>
@@ -122,7 +136,7 @@ async function renderDesignedCard(opts: {
       ],
       headers: {
         "Content-Disposition": `attachment; filename="qr-kartica-${opts.slug}.png"`,
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": QR_CACHE_CONTROL,
       },
     },
   );
@@ -132,7 +146,6 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const { userId } = await auth();
   const { slug } = await params;
 
   const album = await db.query.albums.findFirst({
@@ -143,10 +156,9 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // Only owner can generate QR (or it's a public endpoint — adjust as needed)
-  if (userId && userId !== album.ownerClerkId) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  // Deliberately public: the QR only encodes the gallery link guests already
+  // have. An owner-only check here never stopped signed-out visitors, but it
+  // did 403 platform admins and email-matched owners, breaking the download.
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? SITE_URL;
   const albumUrl = `${appUrl}/${slug}${await suiteEnabled(album) ? "/celebrate" : ""}`;
@@ -183,15 +195,17 @@ export async function GET(
   if (format === "png") {
     const png = await QRCode.toBuffer(albumUrl, {
       type: "png",
-      width: 400,
+      // Large enough to print sharply (~10 cm at 300 dpi), on pure white so
+      // it doesn't leave a grey box on paper.
+      width: 1200,
       margin: 2,
-      color: { dark: "#0F1729", light: "#F2F4F8" },
+      color: { dark: "#0F1729", light: "#FFFFFF" },
     });
     return new NextResponse(new Uint8Array(png), {
       headers: {
         "Content-Type": "image/png",
         "Content-Disposition": `attachment; filename="album-qr-${slug}.png"`,
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": QR_CACHE_CONTROL,
       },
     });
   }
@@ -199,7 +213,7 @@ export async function GET(
   return new NextResponse(svg, {
     headers: {
       "Content-Type": "image/svg+xml",
-      "Cache-Control": "public, max-age=86400",
+      "Cache-Control": QR_CACHE_CONTROL,
     },
   });
 }

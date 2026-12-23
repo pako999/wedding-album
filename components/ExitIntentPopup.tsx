@@ -12,6 +12,8 @@ const DISCOUNT_CODE = "BLACKFRIDAY";
 // Bumped from gc_exit_seen so a visitor who already saw the WELCOME15 popup
 // still gets the Black Friday one once this session.
 const STORAGE_KEY = "gc_exit_bf_seen";
+// Matches the code's expires_at: never advertise a code checkout will reject.
+const OFFER_ENDS_AT = Date.parse("2026-12-01T23:59:59Z");
 const MIN_TIME_MS = 8000; // show only after 8 s on page
 
 interface Copy {
@@ -92,6 +94,7 @@ export function ExitIntentPopup({ lang }: { lang: LangCode }) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (Date.now() > OFFER_ENDS_AT) return;
     if (sessionStorage.getItem(STORAGE_KEY)) return;
 
     // Suppressed on dashboard / checkout / album / affiliate pages — the

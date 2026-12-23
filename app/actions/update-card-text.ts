@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { albums } from "@/lib/db/schema";
+import { checkAlbumOwnership } from "@/lib/album-ownership";
 
 export type UpdateCardTextResult = { ok: true } | { ok: false; error: string };
 
@@ -26,7 +27,7 @@ export async function updateCardText(
   if (!userId) return { ok: false, error: "Niste prijavljeni." };
 
   const album = await db.query.albums.findFirst({ where: eq(albums.slug, slug) });
-  if (!album || album.ownerClerkId !== userId) {
+  if (!album || !(await checkAlbumOwnership(album)).ok) {
     return { ok: false, error: "Galerija ni najdena." };
   }
   if (album.plan !== "premium" && album.plan !== "business") {

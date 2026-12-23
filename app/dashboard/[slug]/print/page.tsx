@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { albums } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { PrintPageClient } from "@/components/dashboard/PrintPageClient";
+import { checkAlbumOwnership } from "@/lib/album-ownership";
 import { suiteEnabled } from "@/lib/wedding-suite/server";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,8 @@ export default async function PrintPage({ params }: Props) {
     album = result ?? null;
   } catch {/* DB not ready */}
 
-  if (!album || album.ownerClerkId !== userId) redirect("/dashboard");
+  // Same rule as the dashboard: owner, verified-email owner or platform admin.
+  if (!album || !(await checkAlbumOwnership(album)).ok) redirect("/dashboard");
 
   // Build URLs
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? SITE_URL;
