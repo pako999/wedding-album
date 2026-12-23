@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { albums } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
+import { applyExtension, EXTENSION_PLAN_ID, latestExtensionPayment } from "@/lib/album-extension";
 import { getPayment, isPaidStatus, mollieConfigured } from "@/lib/mollie";
 import { applyPlanToAlbum } from "@/lib/paddle-reconcile";
 import { normalizeCheckoutLang } from "@/lib/i18n/checkout-locale";
@@ -9,13 +10,40 @@ import { normalizeCheckoutLang } from "@/lib/i18n/checkout-locale";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function dashboardRedirect(req: NextRequest, slug: string, params: Record<string, string> = {}) {
-  const base = slug ? `/dashboard/${encodeURIComponent(slug)}` : "/dashboard";
+function dashboardRedirect(req: NextRequest, slug: string, params: Record<string, string> = {}, page = "") {
+  const base = slug ? `/dashboard/${encodeURIComponent(slug)}${page}` : "/dashboard";
   const url = new URL(base, req.nextUrl.origin);
   const lang = normalizeCheckoutLang(req.nextUrl.searchParams.get("lang"));
   if (lang) url.searchParams.set("lang", lang);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return NextResponse.redirect(url, { headers: { "Cache-Control": "no-store" } });
+}
+
+/** Return from the €10 storage extension. The webhook applies the same payment
+ *  if the customer closes the browser first; applyExtension runs only once. */
+async function extensionReturn(req: NextRequest, slug: string) {
+  const back = (payment: "paid" | "pending" | "failed") => dashboardRedirect(req, slug, { payment }, "/extend");
+  try {
+    const album = await db.query.albums.findFirst({ columns: { id: true }, where: eq(albums.slug, slug) });
+    const paymentId = album ? await latestExtensionPayment(album.id) : null;
+    if (!album || !paymentId) return back("pending");
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+      const payment = await getPayment(paymentId);
+      if (["canceled", "expired", "failed"].includes(payment.status)) return back("failed");
+      if (!isPaidStatus(payment.status)) continue;
+      if (payment.metadata?.albumId !== album.id || payment.metadata?.planId !== EXTENSION_PLAN_ID) {
+        console.error("[mollie-return] extension payment/album mismatch:", paymentId);
+        return back("failed");
+      }
+      await applyExtension(paymentId, album.id);
+      return back("paid");
+    }
+  } catch (err) {
+    console.error("[mollie-return] extension reconcile failed:", err);
+  }
+  return back("pending");
 }
 
 /**
@@ -32,6 +60,8 @@ export async function GET(req: NextRequest) {
   if (!mollieConfigured()) {
     return dashboardRedirect(req, slug, { payment: "unavailable" });
   }
+
+  if (req.nextUrl.searchParams.get("product") === EXTENSION_PLAN_ID) return extensionReturn(req, slug);
 
   try {
     const album = await db.query.albums.findFirst({

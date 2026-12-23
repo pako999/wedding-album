@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { extendedExpiry, extensionDate } from "@/lib/album-extension";
 import { SITE_URL } from "@/lib/urls";
 
 export type LifecycleEmailLang = "sl" | "hr" | "sr" | "de" | "en" | "es";
@@ -193,4 +194,63 @@ export async function sendExpiryWarningEmail(p: { to: string; coupleName: string
   const lang = lifecycleEmailLang(p.locale); const t = COPY[lang];
   const content = `<p style="margin:0 0 14px">${t.expiryIntro(p.coupleName, formatDate(p.expiresAt, lang))}</p><p style="margin:0">${t.expiryBody}</p>`;
   await send(p.to, t.expirySubject(p.coupleName), shell({ lang, eyebrow: "GUESTCAM · EXPIRY", title: t.expiryTitle, content, primary: { href: `${APP_URL}/dashboard/${p.albumSlug}`, label: t.expiryCta }, secondary: { href: `${APP_URL}/dashboard/${p.albumSlug}/upgrade`, label: t.upgradeCta }, footer: t.footer }), `lifecycle-expiry-${p.scopeId}`);
+}
+
+const EXTENSION_OFFER: Record<LifecycleEmailLang, {
+  subject: (event: string, date: string) => string; title: string;
+  warning: (event: string, date: string) => string;
+  offer: (until: string) => string; body: string; pay: string; download: string;
+}> = {
+  sl: {
+    subject: (e, d) => `⚠️ ${e}: fotografije bodo izbrisane po ${d}`, title: "Vaša galerija kmalu poteče",
+    warning: (e, d) => `Galerija <strong>${e}</strong> poteče <strong>${d}</strong>. Po tem datumu bodo vse fotografije in videi trajno izbrisani.`,
+    offer: (d) => `Za 10 € jih hranimo še 1 leto, do ${d}.`,
+    body: "Gre za enkratno plačilo brez naročnine. Če galerije ne želite podaljšati, pred potekom prenesite vse datoteke.",
+    pay: "Podaljšaj za 1 leto – 10 €", download: "Prenesi fotografije",
+  },
+  hr: {
+    subject: (e, d) => `⚠️ ${e}: fotografije će biti izbrisane nakon ${d}`, title: "Vaša galerija uskoro istječe",
+    warning: (e, d) => `Galerija <strong>${e}</strong> istječe <strong>${d}</strong>. Nakon tog datuma sve fotografije i videozapisi bit će trajno izbrisani.`,
+    offer: (d) => `Za 10 € čuvamo ih još 1 godinu, do ${d}.`,
+    body: "Riječ je o jednokratnom plaćanju bez pretplate. Ako ne želite produžiti galeriju, prije isteka preuzmite sve datoteke.",
+    pay: "Produži za 1 godinu – 10 €", download: "Preuzmi fotografije",
+  },
+  sr: {
+    subject: (e, d) => `⚠️ ${e}: fotografije će biti obrisane nakon ${d}`, title: "Vaša galerija uskoro ističe",
+    warning: (e, d) => `Galerija <strong>${e}</strong> ističe <strong>${d}</strong>. Nakon tog datuma sve fotografije i video snimci biće trajno obrisani.`,
+    offer: (d) => `Za 10 € čuvamo ih još 1 godinu, do ${d}.`,
+    body: "U pitanju je jednokratno plaćanje bez pretplate. Ako ne želite da produžite galeriju, pre isteka preuzmite sve fajlove.",
+    pay: "Produži za 1 godinu – 10 €", download: "Preuzmi fotografije",
+  },
+  de: {
+    subject: (e, d) => `⚠️ ${e}: Ihre Fotos werden nach dem ${d} gelöscht`, title: "Ihre Galerie läuft bald ab",
+    warning: (e, d) => `Ihre Galerie <strong>${e}</strong> läuft am <strong>${d}</strong> ab. Danach werden alle Fotos und Videos endgültig gelöscht.`,
+    offer: (d) => `Für 10 € bewahren wir sie 1 weiteres Jahr auf, bis zum ${d}.`,
+    body: "Es ist eine einmalige Zahlung ohne Abo. Wenn Sie nicht verlängern möchten, laden Sie bitte vorher alle Dateien herunter.",
+    pay: "Um 1 Jahr verlängern – 10 €", download: "Fotos herunterladen",
+  },
+  en: {
+    subject: (e, d) => `⚠️ ${e}: your photos will be deleted after ${d}`, title: "Your gallery expires soon",
+    warning: (e, d) => `Your gallery <strong>${e}</strong> expires on <strong>${d}</strong>. After that date all photos and videos will be permanently deleted.`,
+    offer: (d) => `For €10 we'll keep them for 1 more year, until ${d}.`,
+    body: "It's a one-off payment with no subscription. If you don't want to extend, download all your files before the gallery expires.",
+    pay: "Extend for 1 year – €10", download: "Download photos",
+  },
+  es: {
+    subject: (e, d) => `⚠️ ${e}: tus fotos se eliminarán después del ${d}`, title: "Tu galería caduca pronto",
+    warning: (e, d) => `Tu galería <strong>${e}</strong> caduca el <strong>${d}</strong>. Después de esa fecha todas las fotos y vídeos se eliminarán de forma permanente.`,
+    offer: (d) => `Por 10 € los guardamos 1 año más, hasta el ${d}.`,
+    body: "Es un pago único, sin suscripción. Si no quieres ampliar la galería, descarga todos los archivos antes de que caduque.",
+    pay: "Ampliar 1 año – 10 €", download: "Descargar fotos",
+  },
+};
+
+/** Paid gallery about to expire: deletion date plus the €10 one-year extension. */
+export async function sendExtensionOfferEmail(p: { to: string; coupleName: string; expiresAt: Date; albumSlug: string; locale?: string | null; idempotencyKey: string }) {
+  const lang = lifecycleEmailLang(p.locale); const t = EXTENSION_OFFER[lang];
+  const date = extensionDate(p.expiresAt, lang);
+  const until = extensionDate(extendedExpiry(p.expiresAt), lang);
+  const content = `<p style="margin:0 0 18px">${t.warning(escapeHtml(p.coupleName), date)}</p><div style="margin:0 0 18px;padding:18px 20px;border:1px solid #FFE08A;border-radius:14px;background:#FFF9E8;font-size:17px;font-weight:800;color:#0F1729">${t.offer(until)}</div><p style="margin:0">${t.body}</p>`;
+  const dashboard = `${APP_URL}/dashboard/${p.albumSlug}`;
+  await send(p.to, t.subject(p.coupleName, date), shell({ lang, eyebrow: "GUESTCAM", title: t.title, content, primary: { href: `${dashboard}/extend?lang=${lang}`, label: t.pay }, secondary: { href: `${dashboard}?lang=${lang}`, label: t.download }, footer: COPY[lang].footer }), p.idempotencyKey);
 }

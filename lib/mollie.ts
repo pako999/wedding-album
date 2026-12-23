@@ -30,6 +30,8 @@ export interface MolliePayment {
   method: string | null; // e.g. "ideal", "creditcard", "banktransfer"
   metadata: {
     albumSlug?: string;
+    /** Set on storage extensions, whose album is resolved by id. */
+    albumId?: string;
     planId?: string;
     locale?: string;
     discountCodeId?: string;

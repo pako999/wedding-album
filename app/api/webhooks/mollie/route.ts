@@ -3,6 +3,7 @@ import { SITE_URL } from "@/lib/urls";
 import { NextRequest, NextResponse } from "next/server";
 import { getPayment, isPaidStatus, isRefundedStatus, mollieConfigured } from "@/lib/mollie";
 import { markStandOrderPaid } from "@/lib/stand-orders";
+import { applyExtension, EXTENSION_PLAN_ID } from "@/lib/album-extension";
 import { applyPlanToAlbum } from "@/lib/paddle-reconcile";
 import { markConversionPaid } from "@/lib/referral/attribution";
 import { sendPurchaseEvent } from "@/lib/meta-capi";
@@ -29,6 +30,7 @@ function planLabel(planId: string): { emoji: string; text: string } {
     case "basic":        return { emoji: "💸", text: "Basic" };
     case "film_pro":     return { emoji: "🎬", text: "Film Studio Pro" };
     case "film_premium": return { emoji: "🎬", text: "Film Studio Premium" };
+    case EXTENSION_PLAN_ID: return { emoji: "🗄️", text: "Podaljšanje hrambe za 1 leto" };
     default:             return { emoji: "💸", text: planId };
   }
 }
@@ -128,6 +130,37 @@ export async function POST(req: NextRequest) {
   if (!albumSlug || !planId) {
     console.error("[mollie webhook] missing metadata", payment.metadata);
     return NextResponse.json({ error: "Missing metadata" }, { status: 400 });
+  }
+
+  // Storage extension: moves the expiry only. It never touches the plan and
+  // earns no referral, affiliate or discount side effects.
+  if (planId === EXTENSION_PLAN_ID) {
+    const albumId = payment.metadata?.albumId;
+    if (!albumId) return NextResponse.json({ error: "Missing metadata" }, { status: 400 });
+    try {
+      await applyExtension(paymentId, albumId);
+    } catch (err) {
+      console.error("[mollie webhook] extension failed:", err);
+      return NextResponse.json({ error: "Extension failed" }, { status: 500 });
+    }
+    const { emoji, text } = planLabel(planId);
+    const { value, currency } = payment.amount;
+    const told = await Promise.all([
+      runPaymentAction("telegram-payment", paymentId, async () => {
+        const sent = await notifyTelegram(
+          `${emoji} <b>Plačilo: ${text}</b>\n${value} ${currency}\nAlbum: <code>${htmlEscape(albumSlug)}</code>`,
+        );
+        if (!sent) throw new Error("Telegram provider returned false");
+      }),
+      runPaymentAction("admin-payment-email", paymentId, () => sendAdminPaymentEmail({
+        albumSlug, planId: text, amount: value, currency, paymentId, method: payment.method ?? null,
+      })),
+    ]);
+    // A 500 makes Mollie retry; the extension itself is not applied again.
+    return NextResponse.json(
+      told.every(Boolean) ? { received: true } : { error: "Extended; notifications incomplete" },
+      { status: told.every(Boolean) ? 200 : 500, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   if (planId === 'premium' && payment.metadata?.weddingOfferAttempt) {

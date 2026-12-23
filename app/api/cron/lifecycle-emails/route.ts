@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
 import { eq } from "drizzle-orm";
+import { EXPIRY_WARNING_DAYS } from "@/lib/album-extension";
 import { db } from "@/lib/db";
 import { albums, discountCodes } from "@/lib/db/schema";
 import {
   sendEventCountdownEmail,
   sendExpiryWarningEmail,
+  sendExtensionOfferEmail,
   sendPostEventEmail,
   sendRegistrationSalesEmail,
 } from "@/lib/email/lifecycle-reminders";
@@ -23,7 +25,7 @@ const SALES_DELAY_DAYS = 15;
 const SALES_DISCOUNT_PERCENT = 30;
 const SALES_DISCOUNT_HOURS = 24;
 const EVENT_REMINDER_DAYS = [7, 3, 1] as const;
-const EXPIRY_WARNING_DAYS = 7;
+const EXPIRY_REMINDER_DAYS = 7;
 const SEND_CAP = 100;
 
 type ClerkUser = Awaited<ReturnType<Awaited<ReturnType<typeof clerkClient>>["users"]["getUser"]>>;
@@ -172,9 +174,26 @@ export async function GET(req: NextRequest) {
     }), "postEvent");
   }
 
-  // One warning as soon as an album enters its final seven-day access window.
-  const expiryLimit = new Date(now.getTime() + EXPIRY_WARNING_DAYS * DAY_MS);
-  for (const album of allAlbums.filter((row) => row.expiresAt && row.expiresAt > now && row.expiresAt <= expiryLimit)) {
+  // Paid galleries: warn 14 days before deletion and offer another year for
+  // €10, then remind once more in the last 7 days. The expiry date is part of
+  // the key, so an extended gallery is warned again the following year.
+  const offerLimit = new Date(now.getTime() + EXPIRY_WARNING_DAYS * DAY_MS);
+  const expiryLimit = new Date(now.getTime() + EXPIRY_REMINDER_DAYS * DAY_MS);
+  for (const album of allAlbums.filter((row) => row.plan !== "free" && row.expiresAt && row.expiresAt > now && row.expiresAt <= offerLimit)) {
+    const expiresAt = album.expiresAt!;
+    const kind = `${expiresAt <= expiryLimit ? "expiry-d7" : "expiry-d14"}-${isoDay(expiresAt)}`;
+    await deliverAlbumEmail(album, kind, (email) => sendExtensionOfferEmail({
+      to: email,
+      coupleName: album.coupleName,
+      expiresAt,
+      albumSlug: album.slug,
+      locale: album.defaultLang,
+      idempotencyKey: `lifecycle-${kind}-${album.id}`,
+    }), "expiry");
+  }
+
+  // Free galleries keep the single seven-day warning with an upgrade link.
+  for (const album of allAlbums.filter((row) => row.plan === "free" && row.expiresAt && row.expiresAt > now && row.expiresAt <= expiryLimit)) {
     await deliverAlbumEmail(album, "expiry-d7", (email) => sendExpiryWarningEmail({
       to: email,
       coupleName: album.coupleName,

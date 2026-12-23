@@ -237,6 +237,27 @@ requireMatch(
 );
 
 requireMatch(
+  "paid galleries are offered a one-year extension 14 days before deletion",
+  `${await read("lib/album-extension.ts")}\n${files.lifecycleCron}\n${files.lifecycleEmail}`,
+  /EXTENSION_PRICE_CENTS = 1000[\s\S]*EXPIRY_WARNING_DAYS = 14[\s\S]*row\.plan !== "free"[\s\S]*expiry-d14[\s\S]*isoDay\(expiresAt\)[\s\S]*\/extend\?lang=/,
+  "the warning must reach paid galleries at 14 days, repeat after an extension and link to the extension page",
+);
+
+requireMatch(
+  "a storage extension is applied once and never reaches the plan activation",
+  `${await read("lib/album-extension.ts")}\n${await read("app/api/webhooks/mollie/route.ts")}`,
+  /WHERE album_extensions\.applied_at IS NULL[\s\S]*planId === EXTENSION_PLAN_ID[\s\S]*applyExtension\([\s\S]*await applyPlanToAlbum\(/,
+  "webhook retries and the return page must not add a second year or change the package",
+);
+
+requireAbsent(
+  "storage extension checkout leaves the plan payment reference alone",
+  await read("app/api/albums/[slug]/extend/route.ts"),
+  /stripeSessionId/,
+  "overwriting it would let a replayed plan webhook reset the extended expiry",
+);
+
+requireMatch(
   "unpaid event offer runs exactly 14 days before the event",
   files.eventOfferCron,
   /DAYS_BEFORE_EVENT\s*=\s*14[\s\S]*eq\(albums\.plan, "free"\)[\s\S]*eq\(albums\.weddingDate, targetDay\)/,
