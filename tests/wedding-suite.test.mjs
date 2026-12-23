@@ -611,11 +611,11 @@ test('wedding artwork uploads enforce owner access and limits, optimize real ima
    reply: (data, status = 200) => Response.json(data, { status }),
   },
   '@/lib/rate-limit': { checkRateLimit: async () => allowed ? { ok: true } : { ok: false, response: Response.json({}, { status: 429 }) } },
-  '@/lib/storage/bunny': {
-   isBunnyStorageConfigured: () => storage,
-   uploadToBunnyStorage: async (stream, key, type) => {
+  '@/lib/storage/album-assets': {
+   isAlbumAssetStorageConfigured: () => storage,
+   storeAlbumAsset: async (key, bytes, type) => {
     if (storageFails) throw new Error('provider error');
-    uploads.push({ key, type, bytes: Buffer.from(await new Response(stream).arrayBuffer()) });
+    uploads.push({ key, type, bytes: Buffer.from(bytes) });
     return `https://cdn.example.test/${key}`;
    },
   },

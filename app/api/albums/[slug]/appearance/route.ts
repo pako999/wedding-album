@@ -4,7 +4,7 @@ import { albums } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { checkAlbumOwnership } from "@/lib/album-ownership";
 import { getAlbumAppearance, setAlbumAppearance } from "@/lib/album-appearance";
-import { isBunnyStorageConfigured } from "@/lib/storage/bunny";
+import { isAlbumAssetStorageConfigured, storeAlbumAsset } from "@/lib/storage/album-assets";
 import { deleteStoredMedia } from "@/lib/storage/delete-media";
 
 export const runtime = "nodejs";
@@ -13,10 +13,6 @@ const ALLOWED = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_BYTES = 10 * 1024 * 1024;
 /** Which appearance slot an uploaded image fills. */
 const KINDS = { logo: "logoUrl", background: "backgroundUrl", welcome: "welcomeBgUrl" } as const;
-
-const storageApiKey = () => process.env.BUNNY_STORAGE_API_KEY ?? "";
-const storageZone   = () => process.env.BUNNY_STORAGE_ZONE ?? "frank1";
-const cdnUrl        = () => process.env.BUNNY_CDN_URL ?? "https://frfr1.b-cdn.net";
 
 /** Appearance is owner-only — collaborators manage the wall, not the brand. */
 async function requireOwnedAlbum(slug: string) {
@@ -50,7 +46,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ sl
 
 /** Image upload: PUT raw body with ?kind=logo|background|welcome. */
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
-  if (!isBunnyStorageConfigured()) {
+  if (!isAlbumAssetStorageConfigured()) {
     return NextResponse.json({ error: "Storage not configured" }, { status: 501 });
   }
   const { slug } = await params;
@@ -74,16 +70,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug
 
   const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
   const key = `albums/${res.album.id}/appearance-${kind}-${crypto.randomUUID()}.${ext}`;
-  const bunnyRes = await fetch(`https://storage.bunnycdn.com/${storageZone()}/${key}`, {
-    method: "PUT",
-    headers: { AccessKey: storageApiKey(), "Content-Type": contentType, "Content-Length": String(buffer.byteLength) },
-    body: buffer,
-  });
-  if (!bunnyRes.ok) {
-    const msg = await bunnyRes.text().catch(() => bunnyRes.statusText);
-    return NextResponse.json({ error: `Upload failed: ${msg}` }, { status: 502 });
+  let url: string;
+  try {
+    url = await storeAlbumAsset(key, buffer, contentType);
+  } catch (error) {
+    console.error("[appearance-upload] Storing image failed:", error);
+    return NextResponse.json({ error: "Storage error" }, { status: 502 });
   }
-  const url = `${cdnUrl()}/${key}`;
   // setAlbumAppearance never throws (a missing table must not break the
   // gallery) so it MUST be checked here. Ignoring it returned 200 with
   // appearance:null, which the UI read as "nothing changed" — the upload

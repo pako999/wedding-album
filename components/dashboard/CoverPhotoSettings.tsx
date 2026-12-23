@@ -6,6 +6,7 @@ import { bunnyDisplayUrl } from "@/lib/storage/bunny";
 import type { Album, Photo } from "@/lib/db/schema";
 import type { DashboardLang } from "@/lib/i18n/dashboard-language";
 import { ADMIN_SETTINGS_COPY } from "@/lib/i18n/admin-settings-copy";
+import { ImageShrinkError, imageMimeType, shrinkImageForUpload } from "@/lib/shrink-image-for-upload";
 
 /**
  * Cover-photo picker in album Settings.
@@ -76,6 +77,14 @@ export function CoverPhotoSettings({ album, lang, photos, initialPositionY }: Pr
     de: { uploading: "Wird hochgeladen…", removing: "Wird entfernt…" },
     es: { uploading: "Subiendo…", removing: "Quitando…" },
   };
+  const unreadableCopy: Record<DashboardLang, string> = {
+    sl: "Te slike brskalnik ne more pomanjšati za nalaganje. Shranite jo kot JPG in poskusite znova.",
+    hr: "Preglednik ne može smanjiti ovu sliku za prijenos. Spremite je kao JPG i pokušajte ponovno.",
+    sr: "Прегледач не може да смањи ову слику за отпремање. Сачувајте је као JPG и покушајте поново.",
+    en: "Your browser can't shrink this image for upload. Save it as a JPG and try again.",
+    de: "Ihr Browser kann dieses Bild nicht für den Upload verkleinern. Speichern Sie es als JPG und versuchen Sie es erneut.",
+    es: "Tu navegador no puede reducir esta imagen para subirla. Guárdala como JPG e inténtalo de nuevo.",
+  };
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -124,7 +133,7 @@ export function CoverPhotoSettings({ album, lang, photos, initialPositionY }: Pr
 
   async function uploadFromComputer(file: File) {
     setError(null);
-    if (!ACCEPTED_MIME.has(file.type)) {
+    if (!ACCEPTED_MIME.has(imageMimeType(file))) {
       setError(copy.allowedTypes);
       return;
     }
@@ -133,17 +142,23 @@ export function CoverPhotoSettings({ album, lang, photos, initialPositionY }: Pr
       return;
     }
     setBusy("upload");
+    let failedStatus: number | null = null;
     try {
+      // Twice the stored size: the server still does the final resize.
+      const { blob, contentType } = await shrinkImageForUpload(file, 4800, 1600);
       const res = await fetch(`/api/albums/${album.slug}/cover`, {
         method: "PUT",
-        headers: { "Content-Type": file.type },
-        body: file,
+        headers: { "Content-Type": contentType },
+        body: blob,
       });
       if (res.status === 402) {
         setError(copy.customCoverPaid);
         return;
       }
-      if (!res.ok) throw new Error("upload_failed");
+      if (!res.ok) {
+        failedStatus = res.status;
+        throw new Error("upload_failed");
+      }
       const positionRes = await fetch(`/api/albums/${album.slug}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -151,8 +166,13 @@ export function CoverPhotoSettings({ album, lang, photos, initialPositionY }: Pr
       });
       if (positionRes.ok) updatePosition(50);
       router.refresh();
-    } catch {
-      setError(copy.uploadCoverFailed);
+    } catch (err) {
+      // The status makes a customer's screenshot enough to find the cause.
+      setError(
+        err instanceof ImageShrinkError
+          ? unreadableCopy[lang]
+          : copy.uploadCoverFailed + (failedStatus ? ` (${failedStatus})` : ""),
+      );
     } finally {
       setBusy(null);
       if (fileInput.current) fileInput.current.value = "";

@@ -3,7 +3,8 @@ import sharp from 'sharp';
 import { suiteOwner, suiteFailure } from '@/lib/wedding-suite/server';
 import { sameOrigin, reply } from '@/lib/wedding/server';
 import { checkRateLimit } from '@/lib/rate-limit';
-import { isBunnyStorageConfigured, uploadToBunnyStorage } from '@/lib/storage/bunny';
+import { isAlbumAssetStorageConfigured, storeAlbumAsset } from '@/lib/storage/album-assets';
+import { absoluteUrl } from '@/lib/urls';
 import { WEDDING_IMAGE_MAX_EDGE, WEDDING_IMAGE_TYPES, WEDDING_IMAGE_UPLOAD_LIMIT } from '@/lib/wedding-suite/images';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -14,7 +15,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug
  try {
   const { album } = await suiteOwner((await params).slug);
   const limit = await checkRateLimit(`wedding-images:${album.id}`, 20, 60_000); if (!limit.ok) return limit.response;
-  if (!isBunnyStorageConfigured()) return reply({ error: 'unavailable' }, 503);
+  if (!isAlbumAssetStorageConfigured()) return reply({ error: 'unavailable' }, 503);
   const type = req.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (!WEDDING_IMAGE_TYPES.some(allowed => allowed === type) || !req.body) return reply({ error: 'invalid_image' }, 400);
   if (Number(req.headers.get('content-length')) > WEDDING_IMAGE_UPLOAD_LIMIT) return reply({ error: 'too_large' }, 413);
@@ -38,9 +39,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug
   } catch { return reply({ error: 'invalid_image' }, 400); }
   try {
    const key = `albums/${album.id}/wedding-site/${crypto.randomUUID()}.webp`;
-   const url = await uploadToBunnyStorage(new Blob([Uint8Array.from(optimized)]).stream(), key, 'image/webp', optimized.byteLength);
+   const stored = await storeAlbumAsset(key, optimized, 'image/webp');
+   // The page schema only accepts absolute https links.
+   const url = stored.startsWith('/') ? absoluteUrl(stored) : stored;
    if (new URL(url).protocol !== 'https:') throw new Error('Invalid storage URL');
    return reply({ url });
-  } catch { return reply({ error: 'unavailable' }, 502); }
+  } catch (error) { console.error('[wedding-image-upload] Storing image failed:', error); return reply({ error: 'unavailable' }, 502); }
  } catch (cause) { return suiteFailure(cause); }
 }

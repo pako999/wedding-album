@@ -67,6 +67,8 @@ const files = {
   slideshow: await read("components/album/Slideshow.tsx"),
   bunny: await read("lib/storage/bunny.ts"),
   albumHeaderSettings: await read("lib/album-header-settings.ts"),
+  shrinkImage: await read("lib/shrink-image-for-upload.ts"),
+  photoWallCard: await read("components/dashboard/PhotoWallCard.tsx"),
   coverPhotoSettings: await read("components/dashboard/CoverPhotoSettings.tsx"),
   coverRoute: await read("app/api/albums/[slug]/cover/route.ts"),
   proxy: await read("proxy.ts"),
@@ -1323,6 +1325,20 @@ requireMatch(
   `${files.coverPhotoSettings}\n${files.albumSettingsRoute}\n${files.albumHeaderSettings}\n${files.albumGuestView}\n${files.dbMigrations}`,
   /setPointerCapture[\s\S]*onPointerMove=\{currentCover \? handlePointerMove[\s\S]*coverPositionY[\s\S]*cover_position_y[\s\S]*objectPosition:\s*`50% \$\{coverPositionY\}%`/,
   "owners must be able to drag the cover vertically and keep the same crop in the public gallery",
+);
+
+requireMatch(
+  "images sent through API routes fit the Vercel body limit",
+  `${files.shrinkImage}\n${files.coverPhotoSettings}\n${files.photoWallCard}`,
+  /MAX_FUNCTION_UPLOAD_BYTES = 4 \* 1024 \* 1024[\s\S]*shrinkImageForUpload\(file, 4800, 1600\)[\s\S]*shrinkImageForUpload\(file, 2560, 2560\)/,
+  "Vercel rejects bodies over 4.5 MB, so large covers and sponsor images must be shrunk first",
+);
+
+requireMatch(
+  "business albums may upload a cover",
+  files.coverRoute,
+  /PLANS_WITH_COVER_UPLOAD = new Set\(\["plus", "premium", "business"\]\)/,
+  "the server gate must match the plans whose upload button is enabled",
 );
 
 requireMatch(

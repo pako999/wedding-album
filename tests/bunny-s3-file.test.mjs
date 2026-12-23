@@ -245,3 +245,40 @@ test("S3 display variants convert HEIC to WebP, cache the JPEG master, and keep 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("album artwork uses the guest-photo S3 zone, never the legacy storage key", async () => {
+  const originalFetch = globalThis.fetch;
+  const env = {
+    BUNNY_S3_ENDPOINT: "https://de-s3.storage.bunnycdn.com", BUNNY_S3_BUCKET: "bucket",
+    BUNNY_S3_ACCESS_KEY: "access", BUNNY_S3_SECRET_KEY: "secret",
+    BUNNY_STORAGE_API_KEY: "revoked", BUNNY_STORAGE_ZONE: "legacy",
+  };
+  const saved = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+  try {
+    Object.assign(process.env, env);
+    const calls = [];
+    let status = 200;
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: new URL(url), init, bytes: Buffer.from(await init.body.arrayBuffer()) });
+      return new Response("denied", { status });
+    };
+    const assets = modules()("lib/storage/album-assets.ts");
+    assert.equal(assets.isAlbumAssetStorageConfigured(), true);
+    const url = await assets.storeAlbumAsset("albums/a1/cover-x.webp", Buffer.from("cover"), "image/webp");
+    assert.equal(url, "/api/bunny-s3-file/albums/a1/cover-x.webp");
+    assert.equal(calls[0].url.host, "de-s3.storage.bunnycdn.com");
+    assert.equal(calls[0].url.pathname, "/bucket/albums/a1/cover-x.webp");
+    assert.ok(calls[0].url.searchParams.get("X-Amz-Signature"));
+    assert.equal(calls[0].init.headers.AccessKey, undefined);
+    assert.equal(calls[0].bytes.toString(), "cover");
+    status = 401;
+    await assert.rejects(assets.storeAlbumAsset("albums/a1/cover-y.webp", Buffer.from("x"), "image/webp"), /401/);
+    delete process.env.BUNNY_S3_SECRET_KEY;
+    assert.equal(assets.isAlbumAssetStorageConfigured(), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});

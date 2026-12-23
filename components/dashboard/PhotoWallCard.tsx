@@ -10,6 +10,7 @@
  * schema migration. The link is regenerated live as the toggles change.
  */
 
+import { shrinkImageForUpload } from "@/lib/shrink-image-for-upload";
 import { useState, useEffect, useRef } from "react";
 import { WallMiniDemo } from "@/components/WallMiniDemo";
 
@@ -89,10 +90,11 @@ export function PhotoWallCard({ wallUrl, hasPassword, albumSlug, moderationEnabl
     setSponsorError("");
     setUploading(true);
     try {
+      const { blob, contentType } = await shrinkImageForUpload(file, 2560, 2560);
       const res = await fetch(`/api/albums/${albumSlug}/sponsors`, {
         method: "PUT",
-        headers: { "Content-Type": file.type },
-        body: file,
+        headers: { "Content-Type": contentType },
+        body: blob,
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));

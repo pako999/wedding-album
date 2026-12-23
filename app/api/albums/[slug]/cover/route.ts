@@ -2,7 +2,7 @@
  * PUT /api/albums/:slug/cover
  *
  * Uploads a new cover photo for the album and persists the public URL on
- * `albums.coverImageUrl`. Owner-only + plan-gated (Plus / Premium).
+ * `albums.coverImageUrl`. Owner-only + plan-gated (Plus and up).
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { db } from "@/lib/db";
 import { albums, photos } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
-import { isBunnyStorageConfigured } from "@/lib/storage/bunny";
+import { isAlbumAssetStorageConfigured, storeAlbumAsset } from "@/lib/storage/album-assets";
 import { checkAlbumOwnership } from "@/lib/album-ownership";
 import { deleteStoredMedia } from "@/lib/storage/delete-media";
 import { isHeifImage } from "@/lib/storage/heif";
@@ -24,15 +24,11 @@ const ALLOWED = new Set([
   "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif",
 ]);
 
-const PLANS_WITH_COVER_UPLOAD = new Set(["plus", "premium"]);
+const PLANS_WITH_COVER_UPLOAD = new Set(["plus", "premium", "business"]);
 const MAX_SOURCE_BYTES = 50 * 1024 * 1024;
 const COVER_MAX_WIDTH = 2400;
 const COVER_MAX_HEIGHT = 800;
 const COVER_WEBP_QUALITY = 82;
-
-const storageApiKey = () => process.env.BUNNY_STORAGE_API_KEY ?? "";
-const storageZone   = () => process.env.BUNNY_STORAGE_ZONE ?? "frank1";
-const cdnUrl        = () => process.env.BUNNY_CDN_URL ?? "https://frfr1.b-cdn.net";
 
 type Album = typeof albums.$inferSelect;
 
@@ -63,24 +59,7 @@ async function optimizeAndStoreCover(album: Album, source: ArrayBuffer) {
   }
 
   const key = `albums/${album.id}/cover-${crypto.randomUUID()}.webp`;
-  const endpoint = `https://storage.bunnycdn.com/${storageZone()}/${key}`;
-  const bunnyRes = await fetch(endpoint, {
-    method: "PUT",
-    headers: {
-      AccessKey: storageApiKey(),
-      "Content-Type": "image/webp",
-      "Content-Length": String(optimized.data.byteLength),
-    },
-    body: Uint8Array.from(optimized.data),
-  });
-
-  if (!bunnyRes.ok) {
-    const msg = await bunnyRes.text().catch(() => bunnyRes.statusText);
-    console.error(`[cover-upload] Bunny ${bunnyRes.status}:`, msg);
-    throw new Error(`storage_${bunnyRes.status}`);
-  }
-
-  const publicUrl = `${cdnUrl()}/${key}`;
+  const publicUrl = await storeAlbumAsset(key, optimized.data, "image/webp");
   const previousCover = album.coverImageUrl;
 
   await db
@@ -107,7 +86,7 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> },
 ) {
-  if (!isBunnyStorageConfigured()) {
+  if (!isAlbumAssetStorageConfigured()) {
     return NextResponse.json({ error: "Storage not configured" }, { status: 501 });
   }
 
@@ -155,6 +134,7 @@ export async function PUT(
     if (message === "invalid_image") {
       return NextResponse.json({ error: "Invalid or unsupported image" }, { status: 400 });
     }
+    console.error("[cover-upload] Storing cover failed:", message);
     return NextResponse.json(
       { error: "Storage error" },
       { status: 502 },
@@ -167,7 +147,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> },
 ) {
-  if (!isBunnyStorageConfigured()) {
+  if (!isAlbumAssetStorageConfigured()) {
     return NextResponse.json({ error: "Storage not configured" }, { status: 501 });
   }
 
@@ -223,6 +203,7 @@ export async function POST(
     if (message === "invalid_image") {
       return NextResponse.json({ error: "Invalid or unsupported image" }, { status: 400 });
     }
+    console.error("[cover-upload] Storing cover failed:", message);
     return NextResponse.json({ error: "Storage error" }, { status: 502 });
   }
 }

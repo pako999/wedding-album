@@ -5,7 +5,7 @@
  *   PUT    /api/albums/:slug/sponsors        upload one (raw image bytes)
  *   DELETE /api/albums/:slug/sponsors?id=…   remove one
  *
- * Sponsor images are PUT to Bunny Storage under
+ * Sponsor images are stored under
  *   albums/<album.id>/sponsor-<uuid>.<ext>
  * so they never collide with guest photos (albums/<id>/<uuid>.<ext>) or
  * the cover image (albums/<id>/cover-<uuid>.<ext>).
@@ -15,7 +15,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { albums, wallSponsors } from "@/lib/db/schema";
 import { eq, and } from "drizzle-orm";
-import { isBunnyStorageConfigured, deleteBunnyFile } from "@/lib/storage/bunny";
+import { isAlbumAssetStorageConfigured, storeAlbumAsset } from "@/lib/storage/album-assets";
+import { deleteStoredMedia } from "@/lib/storage/delete-media";
 import { checkAlbumOwnership } from "@/lib/album-ownership";
 import { isWallCollaborator } from "@/lib/wall-collaborators";
 import { getSponsors } from "@/lib/wall-sponsors";
@@ -33,10 +34,6 @@ const ALLOWED = new Set([
 const MAX_BYTES = 10 * 1024 * 1024;
 /** Sanity cap so a wall can't be turned into an ad reel. */
 const MAX_SPONSORS = 12;
-
-const storageApiKey = () => process.env.BUNNY_STORAGE_API_KEY ?? "";
-const storageZone   = () => process.env.BUNNY_STORAGE_ZONE ?? "frank1";
-const cdnUrl        = () => process.env.BUNNY_CDN_URL ?? "https://frfr1.b-cdn.net";
 
 /** Resolve + authorize the album for every verb below. The wall's
  *  sponsor slides may be managed by the owner OR an invited wall
@@ -61,7 +58,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ slu
 }
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
-  if (!isBunnyStorageConfigured()) {
+  if (!isAlbumAssetStorageConfigured()) {
     return NextResponse.json({ error: "Storage not configured" }, { status: 501 });
   }
   const { slug } = await params;
@@ -100,22 +97,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug
   const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
   const key = `albums/${album.id}/sponsor-${crypto.randomUUID()}.${ext}`;
 
-  const bunnyRes = await fetch(`https://storage.bunnycdn.com/${storageZone()}/${key}`, {
-    method: "PUT",
-    headers: {
-      AccessKey: storageApiKey(),
-      "Content-Type": contentType,
-      "Content-Length": String(buffer.byteLength),
-    },
-    body: buffer,
-  });
-  if (!bunnyRes.ok) {
-    const msg = await bunnyRes.text().catch(() => bunnyRes.statusText);
-    console.error(`[sponsor-upload] Bunny ${bunnyRes.status}:`, msg);
-    return NextResponse.json({ error: `Storage error (${bunnyRes.status})` }, { status: 502 });
+  let imageUrl: string;
+  try {
+    imageUrl = await storeAlbumAsset(key, buffer, contentType);
+  } catch (error) {
+    console.error("[sponsor-upload] Storing image failed:", error);
+    return NextResponse.json({ error: "Storage error" }, { status: 502 });
   }
-
-  const imageUrl = `${cdnUrl()}/${key}`;
   const caption = (req.nextUrl.searchParams.get("caption") ?? "").trim().slice(0, 80) || null;
 
   try {
@@ -128,7 +116,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ slug
     // Table missing (deploy ahead of migration) — don't leave the file
     // orphaned in storage, and tell the caller what actually went wrong.
     console.error("[sponsor-upload] insert failed:", err);
-    await deleteBunnyFile(imageUrl).catch(() => {});
+    await deleteStoredMedia({ blobUrl: imageUrl }).catch(() => {});
     return NextResponse.json({ error: "sponsors_unavailable" }, { status: 503 });
   }
 }
@@ -148,7 +136,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ s
       .delete(wallSponsors)
       .where(and(eq(wallSponsors.id, id), eq(wallSponsors.albumId, res.album.id)))
       .returning({ imageUrl: wallSponsors.imageUrl });
-    if (rows[0]?.imageUrl) await deleteBunnyFile(rows[0].imageUrl).catch(() => {});
+    if (rows[0]?.imageUrl) await deleteStoredMedia({ blobUrl: rows[0].imageUrl }).catch(() => {});
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[sponsor-delete] failed:", err);

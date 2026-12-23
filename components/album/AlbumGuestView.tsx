@@ -327,6 +327,9 @@ export function AlbumGuestView({ weddingEnabled = false, album, photos, moments,
     : newestImage
       ? bunnyDisplayUrl(newestImage.blobUrl, 2400, 82)
       : null;
+  // Our own cover copies are already resized, and the image optimizer fetches
+  // without the guest's cookie, which password-protected albums need.
+  const coverUnoptimized = !!album.coverImageUrl?.startsWith("/api/bunny-s3-file/");
   const albumFull = album.plan === "free" && photos.length >= (album.maxPhotos ?? 20);
 
   // ── Demo album: uploads allowed, but a tester is capped at 5 photos ───────
@@ -875,6 +878,7 @@ export function AlbumGuestView({ weddingEnabled = false, album, photos, moments,
                 of the viewport. */}
             <Image
               src={headerCover}
+              unoptimized={coverUnoptimized}
               alt=""
               aria-hidden="true"
               fill
@@ -885,6 +889,7 @@ export function AlbumGuestView({ weddingEnabled = false, album, photos, moments,
             />
             <Image
               src={headerCover}
+              unoptimized={coverUnoptimized}
               alt={album.coupleName}
               fill
               sizes="100vw"
