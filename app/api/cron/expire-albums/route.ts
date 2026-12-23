@@ -40,6 +40,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ message: "No expired albums", processed: 0 });
   }
 
+  // Deletion is irreversible, so it is off unless explicitly enabled. Paused
+  // after a customer's photos disappeared once their gallery expired.
+  if (process.env.EXPIRED_ALBUM_DELETION_ENABLED !== "true") {
+    console.warn(
+      `[expire-albums] Deletion paused; ${expiredAlbums.length} expired album(s) kept:`,
+      expiredAlbums.map((album) => album.slug).join(", "),
+    );
+    return NextResponse.json({
+      message: "Expired album deletion is paused",
+      processed: 0,
+      expired: expiredAlbums.length,
+    });
+  }
+
   let totalDeleted = 0;
   const results: { slug: string; deleted: number; errors: number }[] = [];
   const batchSize = 10;

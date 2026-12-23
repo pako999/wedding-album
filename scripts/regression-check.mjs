@@ -286,6 +286,13 @@ requireAbsent(
 );
 
 requireMatch(
+  "expired album media is never deleted unless explicitly enabled",
+  await read("app/api/cron/expire-albums/route.ts"),
+  /EXPIRED_ALBUM_DELETION_ENABLED !== "true"[\s\S]*return NextResponse\.json[\s\S]*deleteStoredMedia\(/,
+  "customer photos cannot be recovered, so the pause must come before any deletion",
+);
+
+requireMatch(
   "daily cron isolates each sub-job and still drains overdue reminders",
   `${files.dailyCron}\n${files.sendRemindersCron}`,
   /expire-albums[\s\S]*send-reminders[\s\S]*affiliate-lock[\s\S]*onboarding-nudge[\s\S]*guest-email-d3[\s\S]*guest-email-d21[\s\S]*event-upgrade-reminder[\s\S]*lifecycle-emails[\s\S]*catch \(err\)[\s\S]*sendAt\} <= \$\{now\}/,
