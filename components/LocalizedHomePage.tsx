@@ -692,14 +692,6 @@ export async function LocalizedHomePage({ lang }: { lang: Lang }) {
   return (
     <div className="min-h-screen bg-white text-[color:var(--ink)] font-sans">
 
-      {/* NOTE: the page-level announcement bar was removed — the root
-          layout already renders <DiscountBanner>, so localized pages
-          stacked two promo bars while the Slovenian homepage showed
-          one. The discount banner is the stronger offer (carries the
-          WELCOME15 code, is dismissible) and is now correctly localized,
-          so it is the single bar site-wide. t.announce / t.announceLink
-          are kept in the copy dictionary for reuse. */}
-
       {/* Navbar */}
       <header className="sticky top-0 z-40 border-b border-[color:var(--hairline)] bg-white/80 backdrop-blur-md">
         <nav className="max-w-7xl mx-auto px-6 sm:px-8 h-16 flex items-center justify-between">

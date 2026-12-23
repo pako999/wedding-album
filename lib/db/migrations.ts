@@ -388,26 +388,15 @@ export async function runMigrations() {
   `);
   await run("discount_codes affiliate idx", (q) => q`CREATE INDEX IF NOT EXISTS discount_codes_affiliate_idx ON discount_codes (affiliate_id)`);
 
-  // ── Black Friday 2026 promo code ──────────────────────────────────────────
-  // 30% off every plan. Seeded idempotently: ON CONFLICT DO NOTHING means a
-  // redeploy never resets its usage count, and admin can deactivate, re-price
-  // or extend it afterwards without this seed overriding the change. To turn
-  // "limited packages" into a real cap, set max_uses to a number here (or in
-  // the admin panel); null = unlimited. Expiry is end of Cyber Monday (UTC).
-  await run("seed BLACKFRIDAY code", (q) => q`
-    INSERT INTO discount_codes (code, percent_off, max_uses, expires_at, is_active)
-    VALUES ('BLACKFRIDAY', 30, NULL, '2026-12-01T23:59:59Z', true)
-    ON CONFLICT (code) DO NOTHING
-  `);
-
-  // ── Black Friday 40% checkout code ──────────────────────────────────────
-  // BLACK40 is a separate, reusable 40% code. Keep the existing BLACKFRIDAY
-  // 30% campaign intact. No expiry or usage cap unless changed by an admin.
-  // Provide id explicitly: older databases may not have a DB-side id default.
-  await run("seed BLACK40 code", (q) => q`
-    INSERT INTO discount_codes (id, code, percent_off, max_uses, expires_at, is_active)
-    VALUES (gen_random_uuid()::text, 'BLACK40', 40, NULL, NULL, true)
-    ON CONFLICT (code) DO NOTHING
+  // ── Black Friday 2026 is over: retire its codes ───────────────────────────
+  // Rows are kept for order history. The is_active and date guards make this a
+  // one-off: it never touches a code re-dated for a later campaign.
+  await run("retire Black Friday 2026 codes", (q) => q`
+    UPDATE discount_codes
+    SET is_active = false, expires_at = LEAST(COALESCE(expires_at, now()), now())
+    WHERE code IN ('BLACKFRIDAY', 'BLACK40')
+      AND is_active = true
+      AND (expires_at IS NULL OR expires_at < '2027-06-01T00:00:00Z')
   `);
 
   // ── Marketing contacts (registered-user promo suppression list) ───────────

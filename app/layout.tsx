@@ -2,16 +2,11 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { DM_Sans, Cormorant_Garamond } from "next/font/google";
 import Script from "next/script";
-import { auth } from "@clerk/nextjs/server";
 import { clerkLocaleFor } from "@/lib/clerk-locales";
-import { ExitIntentPopup } from "@/components/ExitIntentPopup";
 import { GuestcamProcessHowOverride } from "@/components/GuestcamProcessHowOverride";
 import { GuestcamClerkProvider } from "@/components/GuestcamClerkProvider";
 import MetaPixel from "@/components/MetaPixel";
 import type { LangCode } from "@/components/LanguageSwitcher";
-import { db } from "@/lib/db";
-import { albums } from "@/lib/db/schema";
-import { and, eq, ne } from "drizzle-orm";
 import { SITE_URL } from "@/lib/urls";
 import "./globals.css";
 
@@ -129,19 +124,6 @@ export const metadata: Metadata = {
   },
 };
 
-/** Returns true if the visitor has at least one paid album (basic/plus/premium). */
-async function checkHasPaidPlan(userId: string): Promise<boolean> {
-  try {
-    const row = await db.query.albums.findFirst({
-      columns: { id: true },
-      where: and(eq(albums.ownerClerkId, userId), ne(albums.plan, "free")),
-    });
-    return !!row;
-  } catch {
-    return false;
-  }
-}
-
 export default async function RootLayout({
   children,
 }: {
@@ -150,22 +132,9 @@ export default async function RootLayout({
   const lang = await detectLang();
   const clerkLocalization = clerkLocaleFor(lang);
 
-  // Only show the exit-intent promotion on public marketing pages to visitors
-  // who have not yet purchased a plan. The persistent discount banner was removed
-  // so the public header stays clean on desktop and mobile.
   const h = await headers();
   const pathname = h.get("x-pathname") ?? "";
-  // Affiliate paths are matched in any locale: /affiliate/*, /hr/affiliate/*,
-  // /sr/affiliate/*, etc. The discount banner + exit popup are for paying
-  // customers; partners are a different audience and the offer doesn't
-  // apply to them.
-  const isAffiliatePath = /^\/(?:sl|hr|sr|de|en|es)?\/?affiliate(?:\/|$)/.test(
-    pathname,
-  );
-
-  // Album guest pages live at /<slug>. Owners have already paid, guests
-  // don't need to see a "15% off your first plan" pitch when they're
-  // opening a wedding gallery. Mirrors middleware.ts isAlbumGuestPath.
+  // Album guest pages live at /<slug>. Mirrors proxy.ts isAlbumGuestPath.
   const isAlbumGuestPath = (() => {
     const segments = pathname.split("/").filter(Boolean);
     if (segments.length !== 1) return false;
@@ -196,20 +165,6 @@ export default async function RootLayout({
     return !RESERVED.has(segments[0]);
   })();
 
-  const isProtectedPath =
-    pathname.startsWith("/dashboard") ||
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/sign-in") ||
-    pathname.startsWith("/sign-up") ||
-    // Photo Wall (/wall/<token>) is an unattended TV/projector display —
-    // a "15% off" popup covering the couple's photos on a big screen in
-    // front of every guest is the worst possible place for it. Needs its
-    // own check because isAlbumGuestPath only matches single-segment
-    // /<slug> paths, and the wall is two segments.
-    pathname.startsWith("/wall") ||
-    isAffiliatePath ||
-    isAlbumGuestPath;
-
   // Surfaces that must stay chrome-free: the Photo Wall (an unattended
   // venue TV — a cookie dialog sits over the couple's photos in front of
   // every guest, and nobody is there to dismiss it) and album guest
@@ -224,25 +179,6 @@ export default async function RootLayout({
   // both call sites are already guarded with `typeof gtag === "function"`
   // so they simply no-op.
   const isPrivateSurface = pathname.startsWith("/wall") || isAlbumGuestPath;
-
-  let showPromo = !isProtectedPath;
-  if (showPromo) {
-    // try/catch: ISR pages (blog, revalidate=3600) are regenerated in the
-    // BACKGROUND, where no request passes through clerkMiddleware — auth()
-    // then throws "Clerk can't detect usage of clerkMiddleware()". There is
-    // no user in that context anyway, so treating it as signed-out is
-    // exactly right (the promo banner state gets refined on the client
-    // for real visitors).
-    try {
-      const { userId } = await auth();
-      if (userId) {
-        const paid = await checkHasPaidPlan(userId);
-        if (paid) showPromo = false;
-      }
-    } catch {
-      // background revalidation / no middleware context — anonymous view
-    }
-  }
 
   return (
     <GuestcamClerkProvider
@@ -282,7 +218,6 @@ export default async function RootLayout({
           {!isPrivateSurface && <MetaPixel />}
           {children}
           {!isPrivateSurface && <GuestcamProcessHowOverride lang={lang} />}
-          {showPromo && <ExitIntentPopup lang={lang} />}
           {GA_ID && !isPrivateSurface && (
             <>
               <Script

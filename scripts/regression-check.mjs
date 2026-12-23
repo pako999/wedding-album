@@ -160,7 +160,6 @@ const files = {
   createAlbumAction: await read("app/actions/create-album.ts"),
   albumSettingsRoute: await read("app/api/albums/[slug]/settings/route.ts"),
   seoFooter: await read("components/SeoFooter.tsx"),
-  discountBanner: await read("components/DiscountBanner.tsx"),
   sitemap: await read("app/sitemap.ts"),
   hreflang: await read("lib/seo/hreflang.ts"),
   eventTopics: await read("lib/seo/event-topics.ts"),
@@ -1658,24 +1657,10 @@ requireMatch(
 );
 
 requireAbsent(
-  "persistent discount banner is removed from the root layout",
+  "no expired promotion is rendered by the root layout",
   files.rootLayout,
-  /<DiscountBanner\b/,
-  "WELCOME15 must appear only in the exit-intent popup, not as a permanent top banner",
-);
-
-requireMatch(
-  "exit-intent discount remains enabled on marketing pages",
-  files.rootLayout,
-  /showPromo\s*&&\s*<ExitIntentPopup\s+lang=\{lang\}/,
-  "removing the persistent banner must not remove the exit-intent offer",
-);
-
-requireAbsent(
-  "discount copy action is not hardcoded in English",
-  files.discountBanner,
-  />copy</,
-  "the discount banner action must use localized copy",
+  /<(?:DiscountBanner|ExitIntentPopup)\b/,
+  "the Black Friday campaign ended; its banner and popup must stay removed",
 );
 
 for (const guide of [files.hrGuide, files.srGuide]) {
